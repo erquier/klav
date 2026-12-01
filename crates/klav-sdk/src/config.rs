@@ -171,7 +171,13 @@ fn check_private(path: &std::path::Path) -> ClientResult<()> {
             )));
         }
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    klav_client::home::check_private(path).map_err(|e| {
+        ClientError::Security(format!(
+            "{e}; other accounts can use this file, which pins the account and the grant version: apply the fix above, or recreate it with your own account so only you have access"
+        ))
+    })?;
+    #[cfg(not(any(unix, windows)))]
     let _ = path;
     Ok(())
 }
@@ -240,6 +246,58 @@ mod tests {
         assert!(AgentConfig::load(&home, "bot").is_ok());
         let path = config_path(&home, "bot");
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o666)).unwrap();
+        assert!(matches!(
+            AgentConfig::load(&home, "bot"),
+            Err(ClientError::Security(_))
+        ));
+    }
+
+    /// A file with the access list its folder gives it (open to other
+    /// accounts), moved to `to`: `rename` keeps the file's own list.
+    #[cfg(windows)]
+    fn replace_with_an_open_file(to: &std::path::Path, scratch: &std::path::Path, bytes: &[u8]) {
+        let open = scratch.join("open.tmp");
+        std::fs::write(&open, bytes).unwrap(); // inherits the folder's open list
+        std::fs::rename(&open, to).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_others_can_read_is_refused_on_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Año ñandú");
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.join("key");
+        std::fs::write(&path, b"x").unwrap(); // inherits the folder's open list
+        let err = check_private(&path).unwrap_err();
+        assert!(matches!(err, ClientError::Security(_)), "{err}");
+        assert!(err.to_string().contains("only you"), "{err}");
+        // A file made owner-only is accepted.
+        klav_client::home::set_mode(&path, 0o600).unwrap();
+        check_private(&path).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_config_others_can_change_is_refused_on_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path().join("Año ñandú"));
+        let config = AgentConfig::new(
+            "bot",
+            AgentId::generate(),
+            "https://klav.example",
+            "ana@example.com",
+            Blob::new(vec![0; 4]),
+            KeyStore::File {
+                path: dir.path().join("bot.key"),
+            },
+            1,
+        );
+        config.save(&home).unwrap();
+        assert!(AgentConfig::load(&home, "bot").is_ok());
+        let path = config_path(&home, "bot");
+        let bytes = std::fs::read(&path).unwrap();
+        replace_with_an_open_file(&path, dir.path(), &bytes);
         assert!(matches!(
             AgentConfig::load(&home, "bot"),
             Err(ClientError::Security(_))

@@ -11,7 +11,9 @@
 //! progress. [`leftover_warnings`] reports the temporaries of the same
 //! final name after a write; Klav never deletes, opens or reads one.
 
-use std::fs::{File, OpenOptions};
+use std::fs::File;
+#[cfg(not(windows))]
+use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -274,7 +276,8 @@ fn is_no_link(e: &std::io::Error) -> bool {
 }
 
 /// Elsewhere a failed hard link is never replaced by a rename (fail
-/// closed) until the Windows file protections exist.
+/// closed). On Windows, NTFS and ReFS have hard links, and a volume without
+/// them keeps no access lists either, so it could not hold a private file.
 #[cfg(not(unix))]
 fn is_no_link(_e: &std::io::Error) -> bool {
     false
@@ -443,17 +446,28 @@ impl TempFile {
     fn next_to(path: &Path) -> std::io::Result<Self> {
         let dir = temp_dir(path);
         let prefix = temp_prefix(path);
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
+        #[cfg(not(windows))]
+        let options = {
+            let mut options = OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            options
+        };
         let mut tries = 0;
         loop {
             let temp = dir.join(format!("{prefix}{:016x}{TEMP_SUFFIX}", random_u64()));
-            match options.open(&temp) {
+            // On Windows the file is born with an owner-only access list in
+            // the creating call, so no other account can open it in between;
+            // the final name (a hard link or a rename) keeps that list.
+            #[cfg(windows)]
+            let opened = klav_client::home::create_private_new(&temp);
+            #[cfg(not(windows))]
+            let opened = options.open(&temp);
+            match opened {
                 Ok(file) => {
                     return Ok(Self {
                         path: temp,
@@ -1125,5 +1139,62 @@ mod tests {
             assert!(!shown.contains("MARKER"), "the content was shown");
         }
         assert!(names(dir.path()).is_empty());
+    }
+}
+
+#[cfg(test)]
+#[cfg(windows)]
+mod windows_tests {
+    use super::*;
+
+    /// A folder that hands every new file its inherited, open access list
+    /// (the user's temporary folder), with `ñ` and spaces in its name.
+    fn open_folder() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Año ñandú");
+        std::fs::create_dir(&folder).unwrap();
+        (dir, folder)
+    }
+
+    #[test]
+    fn a_secret_file_in_an_open_folder_is_owner_only_from_its_creation() {
+        let (_dir, folder) = open_folder();
+        // Control: a plain write in this folder is open to other accounts.
+        let plain = folder.join("plain.txt");
+        std::fs::write(&plain, b"x").unwrap();
+        assert!(klav_client::home::check_private(&plain).is_err());
+
+        let path = folder.join("secret.key");
+        write_secret_file(&path, b"secret", false).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"secret");
+        klav_client::home::check_private(&path).unwrap();
+
+        // `replace` renames the temporary file over the name and keeps its list.
+        write_secret_file(&path, b"newer", true).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"newer");
+        klav_client::home::check_private(&path).unwrap();
+
+        // The temporary file itself is owner-only while it exists.
+        let pending = SecretFile::create(&folder.join("later.key"), false).unwrap();
+        klav_client::home::check_private(&pending.temp.path).unwrap();
+        drop(pending);
+
+        // Nothing but the two files stays behind.
+        let mut names: Vec<_> = std::fs::read_dir(&folder)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["plain.txt", "secret.key"]);
+    }
+
+    #[test]
+    fn a_taken_name_is_not_replaced_without_replace() {
+        let (_dir, folder) = open_folder();
+        let path = folder.join("secret.key");
+        write_secret_file(&path, b"first", false).unwrap();
+        let err = write_secret_file(&path, b"second", false).unwrap_err();
+        assert!(err.already_exists(), "{err}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"first");
     }
 }

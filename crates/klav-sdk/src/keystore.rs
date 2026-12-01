@@ -168,7 +168,16 @@ fn check_private(path: &Path) -> ClientResult<()> {
             )));
         }
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    klav_client::home::check_private(path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            return ClientError::NotFound(format!("agent key {}: {e}", path.display()));
+        }
+        ClientError::Invalid(format!(
+            "{e}; other accounts can use this key file: apply the fix above, or recreate it with your own account so only you have access"
+        ))
+    })?;
+    #[cfg(not(any(unix, windows)))]
     let _ = path;
     Ok(())
 }
@@ -197,5 +206,41 @@ mod tests {
         }
         store.delete(id).unwrap();
         store.delete(id).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_others_can_read_is_refused_on_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Año ñandú");
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.join("key");
+        std::fs::write(&path, b"x").unwrap(); // inherits the folder's open list
+        let err = check_private(&path).unwrap_err();
+        assert!(matches!(err, ClientError::Invalid(_)), "{err}");
+        assert!(err.to_string().contains("only you"), "{err}");
+        // A missing file is "not found", as on Unix.
+        let missing = check_private(&folder.join("missing")).unwrap_err();
+        assert!(matches!(missing, ClientError::NotFound(_)), "{missing}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_key_file_others_can_read_is_not_loaded_on_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path().join("Año ñandú"));
+        let store = KeyStore::choose(&home, "bot", KeyStoreChoice::File, None).unwrap();
+        let keys = IdentityKeyPair::generate();
+        let id = AgentId::generate();
+        store.save(&home, id, &keys).unwrap();
+        assert_eq!(store.load(id).unwrap().public(), keys.public());
+        let KeyStore::File { path } = &store else {
+            unreachable!()
+        };
+        let bytes = std::fs::read(path).unwrap();
+        let open = dir.path().join("open.tmp");
+        std::fs::write(&open, &bytes).unwrap(); // inherits the folder's open list
+        std::fs::rename(&open, path).unwrap();
+        assert!(store.load(id).is_err());
     }
 }
