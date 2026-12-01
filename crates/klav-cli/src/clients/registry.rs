@@ -200,6 +200,7 @@ mod tests {
         let home = Home::at(root.path().join("klav"));
         let held = Registry::lock(&home).expect("lock");
         let path = home.dir().join(LOCK);
+        #[cfg(unix)]
         assert_eq!(crate::tests_support::mode(&path), 0o600);
         let other = std::fs::OpenOptions::new()
             .write(true)

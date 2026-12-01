@@ -23,7 +23,7 @@ mod search;
 mod secret_files;
 mod skill;
 mod task_file;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests_support;
 mod time;
 
@@ -87,6 +87,7 @@ async fn run(cli: Cli) -> CliResult<()> {
 /// Mac app's LaunchAgent runs the credential proxy that way, from the
 /// bundle's `klav` helper (ADR 0036, layer 11), and `klav proxy local
 /// init` runs itself that way.
+#[cfg(unix)]
 fn started_as_proxy() -> bool {
     std::env::args_os().next().is_some_and(|arg0| {
         std::path::Path::new(&arg0)
@@ -96,15 +97,33 @@ fn started_as_proxy() -> bool {
 }
 
 /// The `argv[0]` that makes this binary the credential proxy.
+#[cfg(unix)]
 pub(crate) const PROXY_ARGV0: &str = "klav-proxy";
+
+/// Lets a developer use an unfinished Windows build.
+const PREVIEW_ENV: &str = "KLAV_WINDOWS_PREVIEW";
+
+/// Why `klav` stops here: on Windows its files are not protected yet, so
+/// it runs only when a developer opts in.
+fn preview_refusal(windows: bool, opted_in: bool) -> Option<&'static str> {
+    (windows && !opted_in).then_some(
+        "this Windows build does not protect your files yet. Set KLAV_WINDOWS_PREVIEW=1 to try it with test data only",
+    )
+}
 
 fn main() -> ExitCode {
     // First, before any thread: the proxy hardens its memory before its
     // runtime starts (ADR 0044 §3.1).
+    #[cfg(unix)]
     if started_as_proxy() {
         return klav_proxy::cli::main(build::version());
     }
     let cli = Cli::parse();
+    let opted_in = std::env::var_os(PREVIEW_ENV).is_some_and(|v| v == "1");
+    if let Some(why) = preview_refusal(cfg!(windows), opted_in) {
+        eprintln!("klav: {why}");
+        return ExitCode::FAILURE;
+    }
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -123,5 +142,22 @@ fn main() -> ExitCode {
             }
             ExitCode::from(e.exit_code())
         }
+    }
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+
+    #[test]
+    fn windows_refuses_without_the_opt_in() {
+        let why = preview_refusal(true, false).expect("refused");
+        assert!(why.contains("test data only"), "{why}");
+    }
+
+    #[test]
+    fn it_runs_with_the_opt_in_and_on_other_systems() {
+        assert!(preview_refusal(true, true).is_none());
+        assert!(preview_refusal(false, false).is_none());
     }
 }

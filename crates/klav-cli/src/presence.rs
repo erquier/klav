@@ -32,6 +32,8 @@
 //!   `commands/proxy.rs`) still print as they came, with the gate on too
 //!   (the ADR's own choice 41 lists them).
 
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
+
 use std::io::{Read, Write};
 
 use klav_client::ops::SecretText;
@@ -295,11 +297,13 @@ pub(crate) enum Unasked {
 
 /// Puts the terminal back as it was when dropped: after Enter, Ctrl-C, an
 /// error or a panic alike (layer 3's review, finding 8).
+#[cfg(unix)]
 struct Restore {
     tty: std::fs::File,
     saved: nix::sys::termios::Termios,
 }
 
+#[cfg(unix)]
 impl Drop for Restore {
     fn drop(&mut self) {
         let _ = nix::sys::termios::tcsetattr(
@@ -319,6 +323,7 @@ impl Drop for Restore {
 /// before the question is thrown away first (type-ahead, the second review
 /// of layer 3, finding 8), and only then is the question written: what the
 /// person types once they see it is kept.
+#[cfg(unix)]
 pub(crate) fn read_on_terminal(prompt: &str) -> Result<Zeroizing<String>, Unasked> {
     use nix::sys::termios::{self, FlushArg, LocalFlags, SetArg, SpecialCharacterIndices};
     let tty = std::fs::OpenOptions::new()
@@ -359,11 +364,19 @@ pub(crate) fn read_on_terminal(prompt: &str) -> Result<Zeroizing<String>, Unaske
     line
 }
 
+/// Windows has no question on the console yet: never ask.
+#[cfg(not(unix))]
+pub(crate) fn read_on_terminal(_prompt: &str) -> Result<Zeroizing<String>, Unasked> {
+    Err(Unasked::NoTerminal)
+}
+
 /// How long the terminal must stay quiet, in tenths of a second (`VTIME`),
 /// for [`drain`] to take a paste as over.
+#[cfg(unix)]
 const DRAIN_QUIET_DECISECONDS: u8 = 2;
 
 /// The longest [`drain`] reads, whatever keeps arriving.
+#[cfg(unix)]
 const DRAIN_MAX: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Reads and drops what the terminal delivers once the question's line
@@ -374,6 +387,7 @@ const DRAIN_MAX: std::time::Duration = std::time::Duration::from_secs(2);
 /// that instant left those for the shell (Omar's decision M of
 /// 2026-11-19). Each chunk read is zeroed. Best effort: if the terminal
 /// can't be set to wait, it only flushes.
+#[cfg(unix)]
 fn drain(tty: &std::fs::File, quiet: &nix::sys::termios::Termios) {
     use nix::sys::termios::{self, FlushArg, SetArg, SpecialCharacterIndices};
     let mut waiting = quiet.clone();
@@ -1188,5 +1202,15 @@ mod tests {
             setting_change(Window::FiveMinutes, Window::Unlocked),
             "ask for your presence once until Klav locks instead of every 5 minutes"
         );
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn no_question_is_asked_on_windows_yet() {
+        assert!(matches!(read_on_terminal("x"), Err(Unasked::NoTerminal)));
     }
 }

@@ -62,6 +62,7 @@ impl Target {
     /// not a regular file, not the user's, in a system directory, or in a
     /// directory the user cannot write. Klav never asks for an
     /// administrator's password for a client's settings.
+    #[cfg(unix)]
     pub(crate) fn refusal(&self, env: &Env) -> Option<String> {
         use std::os::unix::fs::MetadataExt;
         let shown = self.real.display();
@@ -123,10 +124,26 @@ impl Target {
         out
     }
 
+    /// Ownership is not checked on Windows yet, so nothing is written
+    /// there (fail closed).
+    #[cfg(not(unix))]
+    pub(crate) fn refusal(&self, _env: &Env) -> Option<String> {
+        Some(format!(
+            "{}: Klav does not change client settings on Windows yet",
+            self.real.display()
+        ))
+    }
+
     /// File mode to keep (0600 for a new file).
+    #[cfg(unix)]
     pub(crate) fn mode(&self) -> u32 {
         use std::os::unix::fs::PermissionsExt;
         std::fs::metadata(&self.real).map_or(0o600, |m| m.permissions().mode() & 0o7777)
+    }
+
+    #[cfg(not(unix))]
+    pub(crate) fn mode(&self) -> u32 {
+        0o600
     }
 }
 
@@ -251,7 +268,9 @@ mod tests {
         assert_eq!(all.len(), KEEP_BACKUPS);
         assert_eq!(std::fs::read(all.last().expect("last")).expect("read"), [6]);
         assert_eq!(std::fs::read(&all[0]).expect("read"), [2]);
+        #[cfg(unix)]
         assert_eq!(crate::tests_support::mode(&all[0]), 0o600);
+        #[cfg(unix)]
         assert_eq!(
             crate::tests_support::mode(&backup_dir(&home, ClientId::Cursor)),
             0o700
@@ -275,10 +294,12 @@ mod tests {
         let target = Target::resolve(&path).expect("resolve");
         write_atomic(&target.real, b"{ }", target.mode()).expect("write");
         assert_eq!(std::fs::read(&path).expect("read"), b"{ }");
+        #[cfg(unix)]
         assert_eq!(crate::tests_support::mode(&path), 0o640);
         assert_eq!(std::fs::read_dir(root.path()).expect("dir").count(), 1);
     }
 
+    #[cfg(unix)]
     #[test]
     fn links_are_followed_and_dangling_ones_refused() {
         let root = tempfile::tempdir().expect("tempdir");

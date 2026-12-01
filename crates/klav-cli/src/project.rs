@@ -683,6 +683,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn files_cannot_leave_the_project_through_a_link() {
         let dir = tempfile::tempdir().unwrap();

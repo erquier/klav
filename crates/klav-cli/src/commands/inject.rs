@@ -4,8 +4,12 @@
 //! pipe read once (`--fifo`).
 
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
+#[cfg(unix)]
 use std::sync::Arc;
+#[cfg(unix)]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -176,12 +180,14 @@ async fn render(ctx: &mut Ctx, template: &str) -> CliResult<Zeroizing<Vec<u8>>> 
 }
 
 /// The device and inode of the pipe `klav` made.
+#[cfg(unix)]
 type FifoId = (u64, u64);
 
 /// Makes a pipe at `path` that only its owner can use. Without `force` it
 /// fails if anything is there (no check-then-create window); with it the
 /// pipe is made under a temporary name beside it and renamed over, so the
 /// name is never free for another process to take.
+#[cfg(unix)]
 fn make_fifo(path: &Path, force: bool) -> CliResult<FifoId> {
     use nix::errno::Errno;
     use nix::sys::stat::Mode;
@@ -227,6 +233,7 @@ fn make_fifo(path: &Path, force: bool) -> CliResult<FifoId> {
 /// Opens for writing the pipe [`make_fifo`] made, and nothing else: not a
 /// symbolic link put in its place (`O_NOFOLLOW`), nor another file or pipe.
 /// Blocks until a reader opens it.
+#[cfg(unix)]
 fn open_fifo(path: &Path, made: FifoId) -> std::io::Result<std::fs::File> {
     use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
     let pipe = std::fs::OpenOptions::new()
@@ -243,6 +250,7 @@ fn open_fifo(path: &Path, made: FifoId) -> std::io::Result<std::fs::File> {
 }
 
 /// Serves `content` once through a named pipe at `path`, then removes it.
+#[cfg(unix)]
 async fn serve_fifo(
     path: &Path,
     content: Zeroizing<Vec<u8>>,
@@ -309,7 +317,20 @@ async fn serve_fifo(
     }
 }
 
-#[cfg(test)]
+#[cfg(not(unix))]
+async fn serve_fifo(
+    _path: &Path,
+    _content: Zeroizing<Vec<u8>>,
+    _wait: Duration,
+    _force: bool,
+    _signals: &mut Signals,
+) -> CliResult<()> {
+    Err(usage(
+        "--fifo is not available on Windows; write a file with -o instead",
+    ))
+}
+
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

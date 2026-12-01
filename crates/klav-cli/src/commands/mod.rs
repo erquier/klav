@@ -18,6 +18,10 @@ pub(crate) mod item;
 pub(crate) mod log;
 pub(crate) mod presence;
 pub(crate) mod proxy;
+#[cfg(unix)]
+pub(crate) mod proxy_local;
+#[cfg(not(unix))]
+#[path = "proxy_local_unsupported.rs"]
 pub(crate) mod proxy_local;
 pub(crate) mod proxy_pg;
 pub(crate) mod proxy_preset;

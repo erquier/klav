@@ -1058,6 +1058,7 @@ mod tests {
         assert!(!is_env_file(".envrc"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn scan_never_follows_links_or_takes_directories() {
         let dir = tempfile::tempdir().unwrap();

@@ -93,6 +93,13 @@ impl Env {
     }
 
     /// Whether `path` is under a system directory, where Klav never writes.
+    #[cfg_attr(
+        not(unix),
+        allow(
+            dead_code,
+            reason = "only the Unix write check asks; Windows refuses every write"
+        )
+    )]
     pub(crate) fn is_system(&self, path: &Path) -> bool {
         SYSTEM_DIRS
             .iter()
@@ -944,6 +951,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn system_directories_on_path_are_read_under_the_root() {
         use std::os::unix::fs::PermissionsExt;

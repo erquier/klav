@@ -244,6 +244,9 @@ const INACTIVITY: &str = "1 hour";
 const OUTPUT_GRACE: Duration = Duration::from_millis(500);
 
 pub(crate) async fn sandbox_cmd(ctx: &Ctx, cmd: SandboxCommand) -> CliResult<()> {
+    if cfg!(windows) {
+        return Err(usage("`klav sandbox` is not available on Windows"));
+    }
     let json = match &cmd {
         SandboxCommand::Start(args) => args.json.json,
         SandboxCommand::Ls(args) => args.json.json,

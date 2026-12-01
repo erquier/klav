@@ -18,14 +18,8 @@ klav-import = { workspace = true, features = ["qr-image"] }
 klav-core.workspace = true
 klav-proto.workspace = true
 klav-sdk.workspace = true
-# The credential proxy, run when this binary starts as `klav-proxy`
-# (argv[0]): the Mac app's LaunchAgent runs the proxy from the bundle's one
-# `klav` helper instead of a helper of its own, which would put the DMG
-# over ADR 0027 §5's 25 MB (ADR 0036, layer 11). No crate new to the lock.
-klav-proxy.workspace = true
 clap = { version = "4.6", features = ["derive", "env"] }
 csv = "1.4"
-nix = { version = "0.31", default-features = false, features = ["fs", "hostname", "signal", "term", "user"] }
 rpassword = "7.5"
 secrecy = "0.10"
 serde = { version = "1", features = ["derive"] }
@@ -37,6 +31,12 @@ toml_edit = { version = "=0.25.17", default-features = false, features = ["parse
 jsonc-parser = { version = "=0.34.0", default-features = false, features = ["cst"] }
 tokio = { version = "1", features = ["io-std", "io-util", "macros", "process", "rt-multi-thread", "signal", "time"] }
 zeroize = "1.9"
+
+[target.'cfg(unix)'.dependencies]
+# The credential proxy, run when this binary starts as `klav-proxy`
+# (argv[0], ADR 0036, layer 11). Unix only.
+klav-proxy.workspace = true
+nix = { version = "0.31", default-features = false, features = ["fs", "hostname", "signal", "term", "user"] }
 
 [dev-dependencies]
 # The end-to-end test of preferences an agent wrote edits the test
