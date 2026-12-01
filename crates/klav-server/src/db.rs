@@ -220,13 +220,15 @@ pub(crate) fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// A `sqlite:` URL for the file at `path`, valid on every system. Tests use
-/// it instead of `format!("sqlite://{}", path.display())`: on Windows that
-/// puts `C:\` right after the slashes, and the URL parser reads `C` as the
-/// host and what follows as the port (`InvalidPort`). With an empty host and
-/// forward slashes (`sqlite:///C:/dir/file.db`) the parser keeps the drive in
-/// the path, and SQLite drops the slash before the drive letter. On Unix the
-/// URL is the same as before.
+/// A `sqlite:` URL for the file at `path`, valid on every system for paths
+/// without `#`, `?` or `%` (the URL parser reads those as a fragment, a query
+/// or an escape), which is what the temporary directories of tests are.
+/// Tests use it instead of `format!("sqlite://{}", path.display())`: on
+/// Windows that puts `C:\` right after the slashes, and the URL parser reads
+/// `C` as the host and what follows as the port (`InvalidPort`). With an empty
+/// host and forward slashes (`sqlite:///C:/dir/file.db`) the parser keeps the
+/// drive in the path, and SQLite drops the slash before the drive letter. On
+/// Unix the URL is the same as before.
 #[cfg(test)]
 pub(crate) fn sqlite_url(path: &std::path::Path) -> String {
     let path = path.to_string_lossy();

@@ -1,6 +1,7 @@
 # Checked-in text is LF in every working tree. On Windows, a checkout with
 # core.autocrlf would otherwise turn it into CRLF and break tests that read
-# the files byte for byte.
+# the files byte for byte, and the checksums sqlx verifies over the SQL
+# migrations.
 * text=auto eol=lf
 
 # Files whose exact bytes are signed or checked: never convert them.
