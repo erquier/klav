@@ -44,9 +44,32 @@ pub fn default_state_dir() -> PathBuf {
     home.join(".klav-forward")
 }
 
+/// Without Unix permissions nothing is written (fail closed).
+#[cfg(not(unix))]
+fn unsupported() -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "klav-forward writes its files only on Unix",
+    )
+}
+
+/// Sets Unix permissions.
+#[cfg(unix)]
+pub(crate) fn set_mode(path: &Path, mode: u32) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+}
+
+/// Refused without Unix permissions.
+#[cfg(not(unix))]
+pub(crate) fn set_mode(_path: &Path, _mode: u32) -> std::io::Result<()> {
+    Err(unsupported())
+}
+
 /// A new file at `dir/.<name>.tmp-<random>`, 0600, that did not exist
 /// before (`O_EXCL`): the name cannot be guessed, and nothing already at
 /// it (a link someone left there) is ever written through.
+#[cfg(unix)]
 fn new_temporary(dir: &Path, name: &str) -> std::io::Result<(PathBuf, std::fs::File)> {
     use std::os::unix::fs::OpenOptionsExt;
     let nonce: [u8; 8] = klav_core::crypto::random::array();
@@ -58,6 +81,11 @@ fn new_temporary(dir: &Path, name: &str) -> std::io::Result<(PathBuf, std::fs::F
         .mode(0o600)
         .open(&tmp)?;
     Ok((tmp, file))
+}
+
+#[cfg(not(unix))]
+fn new_temporary(_dir: &Path, _name: &str) -> std::io::Result<(PathBuf, std::fs::File)> {
+    Err(unsupported())
 }
 
 /// Writes `bytes` to `path` with mode 0600, replacing it at once.
@@ -180,6 +208,7 @@ pub const MARKER_VERSION: u64 = 1;
 
 /// Creates `dir` and its missing parents with mode 0700. One that exists
 /// keeps its mode.
+#[cfg(unix)]
 pub fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::DirBuilderExt;
     std::fs::DirBuilder::new()
@@ -188,11 +217,18 @@ pub fn create_private_dir(dir: &Path) -> std::io::Result<()> {
         .create(dir)
 }
 
+/// Refused without Unix permissions.
+#[cfg(not(unix))]
+pub fn create_private_dir(_dir: &Path) -> std::io::Result<()> {
+    Err(unsupported())
+}
+
 /// Whether `dir` is private to the user `me`: a directory it owns that
 /// neither its group nor others can write. In one that another user can
 /// write, that user could delete a claim marker (a later `up` would claim
 /// again, which the proxy takes for a theft) or plant one (`up` would
 /// refuse). The error says how to fix it.
+#[cfg(unix)]
 pub fn check_private(dir: &Path, me: u32) -> Result<(), String> {
     use std::os::unix::fs::MetadataExt;
     let meta = std::fs::metadata(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -217,9 +253,16 @@ pub fn check_private(dir: &Path, me: u32) -> Result<(), String> {
     Ok(())
 }
 
+/// Refused without Unix permissions.
+#[cfg(not(unix))]
+pub fn check_private(dir: &Path, _me: u32) -> Result<(), String> {
+    Err(format!("{}: {}", dir.display(), unsupported()))
+}
+
 /// The user this process writes files as: the owner of a new file in
 /// `dir` (removed at once). No `unsafe` and no new dependency for
 /// `geteuid`, and it is what the file system itself records.
+#[cfg(unix)]
 pub fn own_uid(dir: &Path) -> std::io::Result<u32> {
     use std::os::unix::fs::MetadataExt;
     let (probe, file) = new_temporary(dir, "probe")?;
@@ -227,6 +270,12 @@ pub fn own_uid(dir: &Path) -> std::io::Result<u32> {
     drop(file);
     let _ = std::fs::remove_file(&probe);
     uid
+}
+
+/// Refused without Unix permissions.
+#[cfg(not(unix))]
+pub fn own_uid(_dir: &Path) -> std::io::Result<u32> {
+    Err(unsupported())
 }
 
 /// [`check_private`] for the state directory and, if it exists, its
@@ -565,9 +614,8 @@ pub fn write_env_with(
 /// Writes `text` as the shell lines, as [`write_env`] does.
 pub fn write_env_text(wanted: &Path, state_dir: &Path, text: &str) -> std::io::Result<EnvWritten> {
     let public = |path: &Path| -> std::io::Result<()> {
-        use std::os::unix::fs::PermissionsExt;
         write_private(path, text.as_bytes())?;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644))
+        set_mode(path, 0o644)
     };
     match public(wanted) {
         Ok(()) => Ok(EnvWritten::There(wanted.to_owned())),

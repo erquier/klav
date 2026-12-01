@@ -852,14 +852,13 @@ pub fn write_files(
     hosts: &Hosts,
     profiles: &[String],
 ) -> std::io::Result<ModeBState> {
-    use std::os::unix::fs::PermissionsExt;
     remove_files(state_dir)?;
     let dir = state_dir.join(DIR);
     crate::setup::create_private_dir(&dir)?;
     // Public files: the tools read them, as any user the sandbox runs them as.
     let public = |path: &Path, bytes: &[u8], mode: u32| -> std::io::Result<()> {
         crate::setup::write_private(path, bytes)?;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+        crate::setup::set_mode(path, mode)
     };
     public(&dir.join(CA_FILE), ca_pem.as_bytes(), 0o644)?;
     let bundle_path = dir.join(BUNDLE_FILE);
@@ -879,7 +878,7 @@ pub fn write_files(
     if !wanted.is_empty() {
         let bin = state_dir.join(BIN_DIR);
         crate::setup::create_private_dir(&bin)?;
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))?;
+        crate::setup::set_mode(&bin, 0o755)?;
         for command in wanted {
             let script = format!(
                 "#!/bin/sh\n# Written by klav-forward up (ADR 0052 §1.1): runs the real `{command}` with mode (b)'s\n# HTTPS_PROXY and the sandbox's CA, for this command only. No secrets.\nexec {} run --state-dir {} --shim {} -- \"$@\"\n",
