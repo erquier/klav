@@ -220,6 +220,23 @@ pub(crate) fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+/// A `sqlite:` URL for the file at `path`, valid on every system. Tests use
+/// it instead of `format!("sqlite://{}", path.display())`: on Windows that
+/// puts `C:\` right after the slashes, and the URL parser reads `C` as the
+/// host and what follows as the port (`InvalidPort`). With an empty host and
+/// forward slashes (`sqlite:///C:/dir/file.db`) the parser keeps the drive in
+/// the path, and SQLite drops the slash before the drive letter. On Unix the
+/// URL is the same as before.
+#[cfg(test)]
+pub(crate) fn sqlite_url(path: &std::path::Path) -> String {
+    let path = path.to_string_lossy();
+    if cfg!(windows) {
+        format!("sqlite:///{}", path.replace('\\', "/"))
+    } else {
+        format!("sqlite://{path}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -274,7 +291,7 @@ mod tests {
     #[tokio::test]
     async fn admin_connect_refuses_a_missing_or_older_database() {
         let dir = tempfile::tempdir().unwrap();
-        let url = format!("sqlite://{}", dir.path().join("t.db").display());
+        let url = sqlite_url(&dir.path().join("t.db"));
         // No file: not created.
         assert!(matches!(
             Db::connect_existing(&url).await,
@@ -282,7 +299,7 @@ mod tests {
         ));
         assert!(!dir.path().join("t.db").exists());
         // A file without the schema (or behind it): refused, not migrated.
-        let empty = format!("sqlite://{}?mode=rwc", dir.path().join("e.db").display());
+        let empty = format!("{}?mode=rwc", sqlite_url(&dir.path().join("e.db")));
         sqlx::any::install_default_drivers();
         let pool = sqlx::AnyPool::connect(&empty).await.unwrap();
         sqlx::query("CREATE TABLE x (y INTEGER)")
@@ -290,7 +307,7 @@ mod tests {
             .await
             .unwrap();
         pool.close().await;
-        let empty = format!("sqlite://{}", dir.path().join("e.db").display());
+        let empty = sqlite_url(&dir.path().join("e.db"));
         assert!(matches!(
             Db::connect_existing(&empty).await,
             Err(AdminDbError::SchemaBehind)
@@ -322,9 +339,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_sqlite_url_built_from_a_path_connects_on_every_system() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("a folder");
+        std::fs::create_dir(&folder).unwrap();
+        let file = folder.join("t.db");
+        let url = sqlite_url(&file);
+        Db::connect(&url).await.unwrap().ping().await.unwrap();
+        assert!(file.exists());
+    }
+
+    #[tokio::test]
     async fn connects_and_migrates_sqlite() {
         let dir = tempfile::tempdir().unwrap();
-        let url = format!("sqlite://{}", dir.path().join("t.db").display());
+        let url = sqlite_url(&dir.path().join("t.db"));
         let db = Db::connect(&url).await.unwrap();
         db.ping().await.unwrap();
         // Migrations are idempotent.
@@ -334,7 +362,7 @@ mod tests {
     #[tokio::test]
     async fn starts_on_a_database_a_newer_build_migrated() {
         let dir = tempfile::tempdir().unwrap();
-        let url = format!("sqlite://{}", dir.path().join("t.db").display());
+        let url = sqlite_url(&dir.path().join("t.db"));
         let db = Db::connect(&url).await.unwrap();
         // What a later build leaves behind: a migration this one never had.
         sqlx::query(

@@ -1003,7 +1003,7 @@ mod tests {
             let db_path = dir.path().join("klav.db");
             let config = Config {
                 data_dir: dir.path().to_path_buf(),
-                database_url: format!("sqlite://{}?mode=rwc", db_path.display()),
+                database_url: format!("{}?mode=rwc", crate::db::sqlite_url(&db_path)),
                 ..Config::default()
             };
             let db = Db::connect(&config.database_url).await.unwrap();

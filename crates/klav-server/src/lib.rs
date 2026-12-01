@@ -190,7 +190,7 @@ mod tests {
             BASE64.encode(pkcs8.as_ref())
         );
         let config = Config {
-            database_url: format!("sqlite://{}", dir.path().join("klav.db").display()),
+            database_url: crate::db::sqlite_url(&dir.path().join("klav.db")),
             data_dir: dir.path().join("data"),
             push: PushConfig {
                 apns: Some(ApnsConfig {
