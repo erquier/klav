@@ -12,6 +12,22 @@ Use test data only.
 - `klav sandbox`, `klav proxy local`, `klav inject --fifo`
 - the `klav-proxy` and `klav-forward` programs
 
+## Client settings, skills and the extension host
+
+Only the file writes that call `Target::refusal` (`clients/files.rs`) are
+refused on Windows: it fails closed there because file ownership is not
+checked yet. Three things are not covered, and milestone 1 does not change
+them:
+
+- `klav client` and `klav skill` keep their own Windows behaviour. The
+  Claude CLI write path (`Writer::ClaudeCli`) and `skill::write` do not go
+  through `refusal()`, so they are not blocked by it.
+- `clients::Env::from_env` and `extension.rs` still read `HOME`. In Git Bash
+  `HOME` is set and in PowerShell it usually is not, so the two shells can
+  disagree there. Milestone 4 moves them to the user profile.
+- `klav extension install-host` writes a `/bin/sh` wrapper and Unix browser
+  paths, which is useless on Windows. Milestone 3 handles it.
+
 ## Line endings
 
 `.gitattributes` makes every checked-in text file LF in every working tree,

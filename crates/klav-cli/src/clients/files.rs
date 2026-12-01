@@ -124,12 +124,13 @@ impl Target {
         out
     }
 
-    /// Ownership is not checked on Windows yet, so nothing is written
-    /// there (fail closed).
+    /// Ownership is not checked on Windows yet, so the file writes that ask
+    /// this refuse (fail closed). Other ways of changing a client, such as
+    /// the Claude CLI and `klav skill`, do not go through here.
     #[cfg(not(unix))]
     pub(crate) fn refusal(&self, _env: &Env) -> Option<String> {
         Some(format!(
-            "{}: Klav does not change client settings on Windows yet",
+            "{}: Klav does not write this file on Windows yet",
             self.real.display()
         ))
     }
