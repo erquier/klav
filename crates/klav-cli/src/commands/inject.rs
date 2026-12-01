@@ -29,7 +29,20 @@ use crate::secret_files::{
 /// How long `--fifo` waits for a reader without `--ttl`.
 const FIFO_WAIT: Duration = Duration::from_secs(600);
 
+/// Why `--fifo` stops on Windows, which has no named pipe of this kind yet.
+const FIFO_UNAVAILABLE: &str = "--fifo is not available on Windows; write a file with -o instead";
+
+/// Whether `--fifo` cannot run here: asked for on Windows.
+fn fifo_unavailable(windows: bool, fifo: bool) -> bool {
+    windows && fifo
+}
+
 pub(crate) async fn inject_cmd(ctx: &mut Ctx, args: InjectArgs) -> CliResult<()> {
+    // Before anything is resolved: a refusal later would already have
+    // resolved the references (and asked for presence or logged a reveal).
+    if fifo_unavailable(cfg!(windows), args.fifo) {
+        return Err(usage(FIFO_UNAVAILABLE));
+    }
     if args.ttl.is_some() && args.out.is_none() {
         return Err(usage("--ttl needs --out-file"));
     }
@@ -325,9 +338,25 @@ async fn serve_fifo(
     _force: bool,
     _signals: &mut Signals,
 ) -> CliResult<()> {
-    Err(usage(
-        "--fifo is not available on Windows; write a file with -o instead",
-    ))
+    Err(usage(FIFO_UNAVAILABLE))
+}
+
+#[cfg(test)]
+mod fifo_decision_tests {
+    use super::*;
+
+    #[test]
+    fn fifo_is_refused_only_on_windows() {
+        assert!(fifo_unavailable(true, true));
+        assert!(!fifo_unavailable(true, false));
+        assert!(!fifo_unavailable(false, true));
+        assert!(!fifo_unavailable(false, false));
+    }
+
+    #[test]
+    fn the_refusal_names_the_way_out() {
+        assert!(FIFO_UNAVAILABLE.contains("-o"), "{FIFO_UNAVAILABLE}");
+    }
 }
 
 #[cfg(all(test, unix))]
