@@ -28,6 +28,8 @@ fail closed on non-Unix targets until owner-only access lists exist.
 
 - `klav sandbox`, `klav proxy local`, `klav inject --fifo`
 - the `klav-proxy` and `klav-forward` programs
+- everything that needs `klavd`: it fails with "klavd is not available on
+  Windows yet"
 
 ## Client settings, skills and the extension host
 
@@ -77,3 +79,16 @@ The integration tests of `klav-server`, `klav-client`, `klav-sdk`,
 tests use `db::sqlite_url` instead (`sqlite:///C:/dir/file.db` on Windows,
 the same URL as before on Unix). The integration tests are not part of
 milestone 1, because they start `klavd` or `klav-server`.
+
+`sqlite_url` is not verified with non-ASCII paths, for example a profile
+named `José`: no test checks it.
+
+## What CI does not cover
+
+The Windows CI job (`.github/workflows/windows-port.yml`) checks and lints
+`klav-touchid`, but it does not run the `klav-touchid` tests, and it does
+not build or test `klav-forward`.
+
+This fork's CI does not build macOS. Code gated on `unix` is compiled only
+on Linux, and code gated on `target_os = "macos"` is not compiled at all, so
+a macOS-only break would not show here.
