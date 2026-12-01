@@ -19,6 +19,7 @@ use tokio::task::JoinHandle;
 use zeroize::Zeroizing;
 
 use crate::browser::{Hub, Line};
+use crate::config::Config;
 use crate::imports::Imports;
 use crate::presence::{self, Caller, Gate, OnePassword, Presence, PromptKind, Purpose, Untitled};
 use crate::prompt::{ItemShown, Lang, Prompt, Source, Widening};
@@ -42,38 +43,9 @@ const SLEEP_GAP: Duration = Duration::from_secs(20);
 /// Without a clock that runs during sleep, the wall clock going back more
 /// than this locks too: it could hide a sleep from the wall-clock check.
 const CLOCK_BACK: Duration = Duration::from_secs(1);
-/// A local copy older than this is synced: in the background for reads
-/// (ADR 0026), first for everything else.
-pub const SYNC_AFTER: Duration = Duration::from_secs(30);
 /// Rows in an import preview: enough to look through, small enough for a
 /// native message (1 MiB).
 const PREVIEW_ROWS: usize = 500;
-
-/// Daemon settings.
-#[derive(Debug, Clone)]
-pub struct Config {
-    /// Account directory (the socket lives there).
-    pub home: Home,
-    /// Lock after this long without requests.
-    pub idle_lock: Duration,
-    /// Offer Touch ID (macOS, when available).
-    pub touch_id: bool,
-    /// Sync a local copy older than this ([`SYNC_AFTER`]).
-    pub sync_after: Duration,
-    /// The build this `klavd` runs, for `status` (`build.rs`); `None` when
-    /// unknown (a source without Git, and the tests).
-    pub build: Option<Build>,
-}
-
-/// The commit a `klavd` was built from and its committer time, which tell
-/// two builds apart while the version number stays the same.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Build {
-    /// The commit's hash (7 to 40 lowercase hex digits).
-    pub commit: String,
-    /// The commit's committer time, in Unix seconds.
-    pub commit_time: u64,
-}
 
 /// What only one request at a time may touch: the unlocked account (its
 /// calls need `&mut` for the network).

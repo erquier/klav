@@ -13,24 +13,35 @@
 //! Without the default `server` feature only the client side is built
 //! ([`client`], [`protocol`] and [`native`]), for the Mac app (ADR 0027).
 
-#[cfg(feature = "server")]
+#[cfg(all(feature = "server", unix))]
 mod browser;
 pub mod client;
 #[cfg(feature = "server")]
+mod config;
+#[cfg(all(feature = "server", unix))]
 mod imports;
 pub mod native;
-#[cfg(feature = "server")]
+#[cfg(all(feature = "server", unix))]
 pub mod peer;
-#[cfg(feature = "server")]
+#[cfg(all(feature = "server", not(unix)))]
+#[path = "peer_unsupported.rs"]
+pub mod peer;
+#[cfg(all(feature = "server", unix))]
 mod presence;
-#[cfg(feature = "server")]
+#[cfg(all(feature = "server", unix))]
 mod prompt;
 pub mod protocol;
-#[cfg(feature = "server")]
+#[cfg(all(feature = "server", unix))]
 mod server;
-#[cfg(feature = "server")]
+#[cfg(all(feature = "server", not(unix)))]
+#[path = "server_unsupported.rs"]
+mod server;
+#[cfg(all(feature = "server", unix))]
 mod touchid;
+mod transport;
 pub mod uv;
 
 #[cfg(feature = "server")]
-pub use server::{Build, Config, SYNC_AFTER, forbid_same_user_debuggers, serve};
+pub use config::{Build, Config, SYNC_AFTER};
+#[cfg(feature = "server")]
+pub use server::{forbid_same_user_debuggers, serve};

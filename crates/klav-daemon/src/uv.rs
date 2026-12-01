@@ -15,9 +15,11 @@ use serde::{Deserialize, Serialize};
 // Only `Window` is part of the protocol; the rest is `klavd`'s.
 
 #[cfg(feature = "server")]
+#[cfg_attr(not(unix), allow(dead_code, reason = "only the Unix server uses it"))]
 /// How long the unlock in Klav's passkey frame covers the use it was for.
 pub(crate) const FLOW: Duration = Duration::from_secs(60);
 #[cfg(feature = "server")]
+#[cfg_attr(not(unix), allow(dead_code, reason = "only the Unix server uses it"))]
 /// «Every 5 min».
 pub(crate) const FIVE_MINUTES: Duration = Duration::from_secs(5 * 60);
 
@@ -37,6 +39,7 @@ pub enum Window {
 }
 
 #[cfg(feature = "server")]
+#[cfg_attr(not(unix), allow(dead_code, reason = "only the Unix server uses it"))]
 /// The last real verification of this session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Verified {
@@ -48,6 +51,7 @@ pub(crate) struct Verified {
 }
 
 #[cfg(feature = "server")]
+#[cfg_attr(not(unix), allow(dead_code, reason = "only the Unix server uses it"))]
 impl Verified {
     /// An unlock: `flow` when it was Klav's passkey frame that asked.
     pub(crate) fn unlock(at: Instant, flow: bool) -> Self {
@@ -70,6 +74,7 @@ impl Verified {
 }
 
 #[cfg(feature = "server")]
+#[cfg_attr(not(unix), allow(dead_code, reason = "only the Unix server uses it"))]
 /// Whether a passkey use at `now` needs a real verification first.
 ///
 /// - «Always»: yes, unless Klav's passkey frame unlocked less than

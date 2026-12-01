@@ -19,13 +19,13 @@ use std::time::Duration;
 
 use klav_client::Home;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
-use tokio::net::UnixStream;
 use tokio::sync::mpsc;
 use zeroize::Zeroizing;
 
 use crate::protocol::{
     ErrorBody, ErrorCode, MAX_LINE, PROTOCOL_VERSION, Request, RequestEnvelope, ResponseEnvelope,
 };
+use crate::transport::{self, Stream};
 
 /// Name of the host in the browsers' manifests.
 pub const HOST_NAME: &str = "dev.klav.host";
@@ -435,12 +435,12 @@ where
             }
         }
     });
-    let stream = match UnixStream::connect(home.socket_path()).await {
+    let stream = match transport::connect(&home.socket_path()).await {
         Ok(s) => Ok(s),
         Err(_) => match crate::client::spawn_daemon(&home, Duration::from_secs(15 * 60)).await {
             Ok(client) => {
                 drop(client);
-                UnixStream::connect(home.socket_path())
+                transport::connect(&home.socket_path())
                     .await
                     .map_err(|e| format!("klavd: {e}"))
             }
@@ -476,11 +476,11 @@ where
 }
 
 async fn relay<R: AsyncRead + Unpin>(
-    stream: UnixStream,
+    stream: Stream,
     stdin: &mut R,
     tx: mpsc::Sender<Zeroizing<Vec<u8>>>,
 ) -> Result<(), String> {
-    let (read, mut write) = stream.into_split();
+    let (read, mut write) = transport::split(stream);
     let to_browser = tx.clone();
     let mut from_daemon = tokio::spawn(async move {
         let mut reader = BufReader::new(read);

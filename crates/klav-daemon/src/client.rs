@@ -7,14 +7,13 @@ use std::time::Duration;
 use klav_client::Home;
 use serde::de::DeserializeOwned;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::UnixStream;
-use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use zeroize::Zeroizing;
 
 use crate::protocol::{
     ErrorBody, ErrorCode, MAX_LINE, Notice, PROTOCOL_VERSION, Request, RequestEnvelope,
     ResponseEnvelope,
 };
+use crate::transport::{self, ReadHalf, WriteHalf};
 
 /// The most notice lines one request may get before its answer: more is a
 /// protocol error, not a loop.
@@ -59,8 +58,8 @@ pub fn touch_id_enrolled(home: &Home) -> bool {
 
 /// A connection to `klavd`.
 pub struct DaemonClient {
-    reader: BufReader<OwnedReadHalf>,
-    writer: OwnedWriteHalf,
+    reader: BufReader<ReadHalf>,
+    writer: WriteHalf,
     next_id: u64,
     /// What the client last read in `status` about the presence gate.
     presence_gate: bool,
@@ -74,8 +73,8 @@ impl DaemonClient {
 
     /// Connects to a socket path; `None` when nobody listens there.
     pub async fn connect_path(path: &Path) -> Option<Self> {
-        let stream = UnixStream::connect(path).await.ok()?;
-        let (read, writer) = stream.into_split();
+        let stream = transport::connect(path).await.ok()?;
+        let (read, writer) = transport::split(stream);
         Some(Self {
             reader: BufReader::new(read),
             writer,
@@ -202,6 +201,9 @@ impl DaemonClient {
 /// closing the native messaging host, does not stop it) and writes its
 /// startup errors to `$KLAV_HOME/klavd.log`.
 pub async fn spawn_daemon(home: &Home, idle_lock: Duration) -> Result<DaemonClient, String> {
+    if cfg!(windows) {
+        return Err("klavd is not available on Windows yet".into());
+    }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     // Through a symlink (`/usr/local/bin/klav` → `Klav.app/Contents/
     // Helpers/klav`, ADR 0027 §4), the sibling is the one in the bundle.
@@ -226,6 +228,7 @@ pub async fn spawn_daemon(home: &Home, idle_lock: Duration) -> Result<DaemonClie
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::from(log));
+    #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
         // Its own process group: signals to the caller's group miss it.

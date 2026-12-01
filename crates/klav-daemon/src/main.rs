@@ -50,6 +50,7 @@ fn parse_duration(text: &str) -> Result<Duration, String> {
     Ok(Duration::from_secs(secs))
 }
 
+#[cfg(unix)]
 async fn stop_signal() {
     use tokio::signal::unix::{SignalKind, signal};
     let (Ok(mut term), Ok(mut int), Ok(mut hup)) = (
@@ -64,6 +65,11 @@ async fn stop_signal() {
         _ = int.recv() => {}
         _ = hup.recv() => {}
     }
+}
+
+#[cfg(not(unix))]
+async fn stop_signal() {
+    let _ = tokio::signal::ctrl_c().await;
 }
 
 #[allow(clippy::print_stderr)] // a daemon's only output: startup errors
