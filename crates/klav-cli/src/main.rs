@@ -111,6 +111,12 @@ fn preview_refusal(windows: bool, opted_in: bool) -> Option<&'static str> {
     )
 }
 
+/// Whether the preview variable is set to exactly `1`: no other value
+/// (`0`, `true`, ` 1`, empty) opts in.
+fn opted_in(value: Option<&std::ffi::OsStr>) -> bool {
+    value.is_some_and(|v| v == "1")
+}
+
 fn main() -> ExitCode {
     // First, before any thread: the proxy hardens its memory before its
     // runtime starts (ADR 0044 §3.1).
@@ -119,8 +125,8 @@ fn main() -> ExitCode {
         return klav_proxy::cli::main(build::version());
     }
     let cli = Cli::parse();
-    let opted_in = std::env::var_os(PREVIEW_ENV).is_some_and(|v| v == "1");
-    if let Some(why) = preview_refusal(cfg!(windows), opted_in) {
+    let opt_in = opted_in(std::env::var_os(PREVIEW_ENV).as_deref());
+    if let Some(why) = preview_refusal(cfg!(windows), opt_in) {
         eprintln!("klav: {why}");
         return ExitCode::FAILURE;
     }
@@ -147,7 +153,18 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod preview_tests {
+    use std::ffi::OsStr;
+
     use super::*;
+
+    #[test]
+    fn only_exactly_one_opts_in() {
+        assert!(opted_in(Some(OsStr::new("1"))));
+        for other in ["0", "true", " 1", "1 ", "01", ""] {
+            assert!(!opted_in(Some(OsStr::new(other))), "{other:?}");
+        }
+        assert!(!opted_in(None));
+    }
 
     #[test]
     fn windows_refuses_without_the_opt_in() {
