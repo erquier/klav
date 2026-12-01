@@ -1,0 +1,17 @@
+# Checked-in text is LF in every working tree. On Windows, a checkout with
+# core.autocrlf would otherwise turn it into CRLF and break tests that read
+# the files byte for byte.
+* text=auto eol=lf
+
+# Files whose exact bytes are signed or checked: never convert them.
+deploy/nitro/manifests/* -text
+docs/vectores/** -text
+
+# Binary files.
+*.png binary
+*.ico binary
+*.woff2 binary
+*.ttf binary
+*.der binary
+*.cbor binary
+*.1pux binary
