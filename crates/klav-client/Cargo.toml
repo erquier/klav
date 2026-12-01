@@ -39,6 +39,10 @@ zeroize = "1.9"
 # Password strength estimate for the health report; not cryptographic.
 zxcvbn = { version = "3.1", default-features = false, optional = true }
 
+# Windows owner-only files and folders (ADR 0054); the `unsafe` stays in that crate.
+[target.'cfg(windows)'.dependencies]
+klav-touchid.workspace = true
+
 [dev-dependencies]
 # A forwarder in front of the real server that plays an older one
 # (tests/older_server.rs); same version the server already locks.

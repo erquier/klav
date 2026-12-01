@@ -1,7 +1,7 @@
 //! The local state directory and safe file writes.
 
 use std::ffi::OsString;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -103,11 +103,11 @@ impl Home {
         &self.dir
     }
 
-    /// Creates the directory with mode 0700 if needed.
+    /// Creates the directory if needed, for the owner only (mode 0700 on
+    /// Unix, a single-entry protected access list on Windows). On Windows it
+    /// refuses a volume without access lists and a path that is too long.
     pub fn ensure(&self) -> ClientResult<()> {
-        fs::create_dir_all(&self.dir)?;
-        set_mode(&self.dir, 0o700)?;
-        Ok(())
+        ensure_dir(&self.dir)
     }
 
     /// `account.json`.
@@ -153,22 +153,49 @@ impl Home {
     /// Takes the inter-process lock (blocking).
     pub(crate) fn lock(&self) -> ClientResult<File> {
         self.ensure()?;
-        let file = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(self.lock_path())?;
-        set_mode(&self.lock_path(), 0o600)?;
+        let file = create_private_keep(&self.lock_path())?;
         file.lock()?;
         Ok(file)
     }
+}
+
+#[cfg(unix)]
+fn ensure_dir(dir: &Path) -> ClientResult<()> {
+    fs::create_dir_all(dir)?;
+    set_mode(dir, 0o700)
+}
+
+/// Windows: the folder is created owner-only in the same call (ADR 0054) and
+/// refused on a volume that keeps no access lists (FAT, exFAT).
+#[cfg(windows)]
+fn ensure_dir(dir: &Path) -> ClientResult<()> {
+    use std::os::windows::ffi::OsStrExt;
+
+    // R12: the raw Win32 calls take no extended-length (`\\?\`) paths past
+    // MAX_PATH, and `create_dir_all` would first make the parents with the
+    // default access list. The count is in UTF-16 units, as Windows counts.
+    const LIMIT: usize = 240;
+    if dir.as_os_str().encode_wide().count() > LIMIT {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!(
+                "{}: the Klav folder's path is longer than {LIMIT} characters; set KLAV_HOME to a shorter one",
+                dir.display()
+            ),
+        )
+        .into());
+    }
+    klav_touchid::windows::files::require_acl_volume(dir)?;
+    klav_touchid::windows::files::ensure_private_dir(dir)?;
+    Ok(())
 }
 
 /// Writes `bytes` to `path` atomically (temporary file in the same
 /// directory, `fsync`, rename, `fsync` of the directory) with mode 0600, so
 /// a crash never leaves a half-written file, a power cut does not bring
 /// back the previous one (a spent refresh token, older marks: T7), and no
-/// other user can read it. On Apple platforms `sync_all` is `F_FULLFSYNC`.
+/// other user can read it (mode 0600 on Unix, an owner-only access list on
+/// Windows). On Apple platforms `sync_all` is `F_FULLFSYNC`.
 pub fn write_private(path: &Path, bytes: &[u8]) -> ClientResult<()> {
     write_atomic(path, |file| file.write_all(bytes))
 }
@@ -203,10 +230,31 @@ fn write_atomic(
         write(&mut file)?;
         file.sync_all()?;
     }
-    fs::rename(&tmp, path)?;
+    rename_replacing(&tmp, path)?;
     guard.0 = None;
     sync_dir(dir);
     Ok(())
+}
+
+/// `fs::rename`, and on Windows up to ten more tries 100 ms apart when an
+/// antivirus, the search indexer or a reader holds the target (errors 5, 32
+/// and 33). The previous file stays whole if every try fails.
+fn rename_replacing(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        let mut tries = 0;
+        loop {
+            match fs::rename(from, to) {
+                Err(e) if tries < 10 && matches!(e.raw_os_error(), Some(5 | 32 | 33)) => {
+                    tries += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                other => return other,
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    fs::rename(from, to)
 }
 
 /// Makes a rename in `dir` durable. Best effort: the file is already in
@@ -220,30 +268,109 @@ fn sync_dir(dir: &Path) {
     let _ = dir;
 }
 
-/// Creates (truncating) a file that only the owner can read and write.
+/// Creates (truncating) a file that only the owner can read and write. On
+/// Windows the owner-only access list travels in the call that creates the
+/// file; an existing file that others can use is an error, never `Ok`.
 pub fn create_private(path: &Path) -> ClientResult<File> {
-    let mut options = OpenOptions::new();
-    options.write(true).create(true).truncate(true);
     #[cfg(unix)]
     {
+        use std::fs::OpenOptions;
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
+
+        let mut options = OpenOptions::new();
+        options.write(true).create(true).truncate(true).mode(0o600);
+        let file = options.open(path)?;
+        set_mode(path, 0o600)?;
+        Ok(file)
     }
-    let file = options.open(path)?;
-    set_mode(path, 0o600)?;
-    Ok(file)
+    #[cfg(windows)]
+    {
+        Ok(klav_touchid::windows::files::create_private(
+            path,
+            klav_touchid::windows::files::Create::Truncate,
+        )?)
+    }
 }
 
-/// Sets Unix permissions (no-op elsewhere).
+/// Creates the file if it is missing and keeps its content if it exists;
+/// only the owner can use it (ADR 0054).
+pub fn create_private_keep(path: &Path) -> std::io::Result<File> {
+    #[cfg(unix)]
+    {
+        use std::fs::OpenOptions;
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .open(path)?;
+        fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+        Ok(file)
+    }
+    #[cfg(windows)]
+    {
+        klav_touchid::windows::files::create_private(
+            path,
+            klav_touchid::windows::files::Create::KeepContent,
+        )
+    }
+}
+
+/// Creates a new file, failing with `AlreadyExists` if there is one; only
+/// the owner can use it, from its first instant.
+pub fn create_private_new(path: &Path) -> std::io::Result<File> {
+    #[cfg(unix)]
+    {
+        use std::fs::OpenOptions;
+        use std::os::unix::fs::OpenOptionsExt;
+
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)
+    }
+    #[cfg(windows)]
+    {
+        klav_touchid::windows::files::create_private(
+            path,
+            klav_touchid::windows::files::Create::New,
+        )
+    }
+}
+
+/// Sets the permissions a mode asks for.
+///
+/// Unix: `chmod`. Windows: a private mode (`mode & 0o077 == 0`, such as 0600
+/// or 0700) means "only your user" and rewrites the access list to a single
+/// owner entry; an error if that cannot be done. A mode with group or other
+/// bits (0640, 0644, 0755) asks for a shared file, and Windows keeps its
+/// inherited access list, so the call does nothing. Elsewhere it is a no-op.
 pub fn set_mode(path: &Path, mode: u32) -> ClientResult<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        // A mode with group or other bits asks for a shared file: Windows
+        // keeps its inherited access list.
+        if mode & 0o077 == 0 {
+            klav_touchid::windows::files::make_owner_only(path)?;
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
     let _ = (path, mode);
     Ok(())
+}
+
+/// Refuses a file or folder anybody but the owner can use (P2, P3, P4).
+#[cfg(windows)]
+pub fn check_private(path: &Path) -> std::io::Result<()> {
+    klav_touchid::windows::files::check_owner_only(path)
 }
 
 #[cfg(test)]
@@ -347,5 +474,120 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(names, vec![std::ffi::OsString::from("secret-key")]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn ensure_creates_an_owner_only_folder_with_n_tilde_in_the_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path().join("Año nuevo ñandú").join("klav"));
+        home.ensure().unwrap();
+        super::check_private(home.dir()).unwrap();
+        // A second call keeps the folder as it is.
+        home.ensure().unwrap();
+        super::check_private(home.dir()).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn ensure_refuses_a_path_longer_than_240_characters() {
+        let dir = tempfile::tempdir().unwrap();
+        let long = dir.path().join("a".repeat(250));
+        let err = Home::at(long).ensure().unwrap_err();
+        assert!(err.to_string().contains("KLAV_HOME"), "{err}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn write_private_leaves_an_owner_only_file_and_replaces_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path().join("klav"));
+        home.ensure().unwrap();
+        let path = home.file("a.bin");
+        write_private(&path, b"one").unwrap();
+        write_private(&path, b"two").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"two");
+        super::check_private(&path).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn write_private_replaces_a_file_a_reader_holds_open() {
+        // R2: `fs::rename` has POSIX semantics, so a reader that shares
+        // delete (as std opens do) does not block the replacement.
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path().join("Año ñandú"));
+        home.ensure().unwrap();
+        let path = home.file("held.bin");
+        write_private(&path, b"one").unwrap();
+        let reader = File::open(&path).unwrap();
+        write_private(&path, b"two").unwrap();
+        drop(reader);
+        assert_eq!(std::fs::read(&path).unwrap(), b"two");
+        super::check_private(&path).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn create_private_refuses_an_existing_file_others_can_use() {
+        // Fail closed: the file already exists with the access list it
+        // inherited from the temporary folder (more than one entry).
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("open.txt");
+        std::fs::write(&path, b"x").unwrap();
+        assert!(super::check_private(&path).is_err());
+        assert!(create_private(&path).is_err());
+        assert!(create_private_keep(&path).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn set_mode_with_group_bits_leaves_inherited_permissions() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("shared.txt");
+        std::fs::write(&path, b"x").unwrap();
+        set_mode(&path, 0o644).unwrap();
+        assert!(
+            super::check_private(&path).is_err(),
+            "0o644 must not make it private"
+        );
+        set_mode(&path, 0o600).unwrap();
+        super::check_private(&path).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn set_mode_fails_closed_on_a_missing_path() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(set_mode(&dir.path().join("missing"), 0o600).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_session_lock_file_is_owner_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path().join("Año ñandú").join("klav"));
+        let lock = home.lock().unwrap();
+        super::check_private(&home.lock_path()).unwrap();
+        drop(lock);
+    }
+
+    #[test]
+    fn create_private_keep_does_not_truncate_and_new_refuses_an_existing_file() {
+        use std::io::{Read, Write};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lock");
+        create_private_keep(&path)
+            .unwrap()
+            .write_all(b"abc")
+            .unwrap();
+        let mut text = String::new();
+        create_private_keep(&path)
+            .unwrap()
+            .read_to_string(&mut text)
+            .unwrap();
+        assert_eq!(text, "abc");
+        let err = create_private_new(&path).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
     }
 }

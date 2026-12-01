@@ -1933,6 +1933,7 @@ dependencies = [
  "klav-core",
  "klav-import",
  "klav-proto",
+ "klav-touchid",
  "reqwest",
  "secrecy",
  "serde",

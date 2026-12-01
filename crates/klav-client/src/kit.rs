@@ -36,17 +36,12 @@ pub fn render(kit: &EmergencyKit) -> Zeroizing<String> {
     ))
 }
 
-/// Writes the kit to a **new** file with mode 0600 (never overwrites).
+/// Writes the kit to a **new** file that only the owner can open (mode 0600
+/// on Unix, an owner-only access list on Windows, set when the file is
+/// created); never overwrites.
 pub fn write_new(kit: &EmergencyKit, path: &Path) -> ClientResult<()> {
     use std::io::Write;
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(path).map_err(|e| {
+    let mut file = crate::home::create_private_new(path).map_err(|e| {
         if e.kind() == std::io::ErrorKind::AlreadyExists {
             ClientError::Invalid(format!("{} already exists", path.display()))
         } else {
@@ -56,4 +51,50 @@ pub fn write_new(kit: &EmergencyKit, path: &Path) -> ClientResult<()> {
     file.write_all(render(kit).as_bytes())?;
     file.sync_all()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use klav_core::crypto::secret_key::SecretKey;
+    use klav_core::ids::AccountId;
+
+    use super::*;
+
+    fn kit() -> EmergencyKit {
+        EmergencyKit::new(
+            "ana@example.com".to_owned(),
+            AccountId::generate(),
+            "https://klav.example".to_owned(),
+            SecretKey::generate(),
+        )
+    }
+
+    #[test]
+    fn write_new_never_overwrites_and_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Año nuevo ñandú").join("kit.txt");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let kit = kit();
+        write_new(&kit, &path).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            render(&kit).as_str()
+        );
+        match write_new(&kit, &path) {
+            Err(ClientError::Invalid(message)) => {
+                assert!(message.ends_with("already exists"), "{message}");
+            }
+            other => panic!("expected Invalid(already exists), got {other:?}"),
+        }
+    }
+
+    /// P4: the kit holds the Secret Key, so on Windows nobody else may open it.
+    #[cfg(windows)]
+    #[test]
+    fn write_new_leaves_a_file_only_the_owner_can_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("kit.txt");
+        write_new(&kit(), &path).unwrap();
+        crate::home::check_private(&path).unwrap();
+    }
 }
