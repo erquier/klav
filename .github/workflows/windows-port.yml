@@ -1,0 +1,71 @@
+name: windows-port
+
+# The fork's CI for the Windows port. Upstream's ci.yml needs its own
+# runners and compile cache, so it stays disabled here.
+on:
+  push:
+    branches: ["windows/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # aws-lc-sys: use its prebuilt NASM objects on MSVC.
+  AWS_LC_SYS_PREBUILT_NASM: "1"
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: klav
+        ports:
+          - 5432:5432
+        options: >-
+          --tmpfs /var/lib/postgresql/data
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - run: cargo --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo build -p klav-daemon -p klav-server
+      - run: cargo test --workspace
+      - name: Test against Postgres
+        env:
+          KLAV_TEST_DATABASE_URL: postgres://postgres:klav@127.0.0.1:5432/postgres
+          KLAV_SQL_GUARD_REQUIRE_POSTGRES: "1"
+          KLAV_PG_PROXY_REQUIRE_POSTGRES: "1"
+        run: |
+          command -v psql || (sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends postgresql-client)
+          cargo test -p klav-server --locked
+          for filter in pg::e2e_tests tunnel_e2e_tests::a_held_delete_through_a_northflank_tunnel pg_forward_e2e_tests; do
+            cargo test -p klav-proxy --features enclave-testkit,nitro-parent --locked --lib "$filter"
+          done
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - run: cargo --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Check
+        run: cargo check -p klav-core -p klav-proto -p klav-import -p klav-client -p klav-touchid -p klav-daemon -p klav-sdk -p klav-cli -p klav-server
+      - name: Test the libraries
+        run: cargo test -p klav-core -p klav-proto -p klav-import -p klav-client -p klav-daemon -p klav-sdk -p klav-server --lib
+      - name: Test klav
+        run: cargo test -p klav-cli --bins
