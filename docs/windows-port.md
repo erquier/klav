@@ -2,10 +2,14 @@
 
 ## Status
 
-Milestone 1: the crates build and their portable tests pass on Windows.
-`klav` refuses to run there unless `KLAV_WINDOWS_PREVIEW=1`, and `klavd`
-refuses to serve: the file protections and the transport are not built yet.
-Use test data only.
+Milestone 2 is in progress (the engine and the terminal): `klavd` on a named
+pipe, owner-only files and the process protections. The decision is
+[ADR 0054](decisiones/0054-windows-port.md).
+
+Milestone 1 made the crates build and their portable tests pass on Windows.
+Until milestone 2 closes, `klav` refuses to run there unless
+`KLAV_WINDOWS_PREVIEW=1`, and `klavd` refuses to serve: the file protections
+and the transport are not all built yet. Use test data only.
 
 ## Files are written without protection
 
@@ -86,8 +90,8 @@ named `José`: no test checks it.
 ## What CI does not cover
 
 The Windows CI job (`.github/workflows/windows-port.yml`) checks and lints
-`klav-touchid`, but it does not run the `klav-touchid` tests, and it does
-not build or test `klav-forward`.
+`klav-touchid`, but it does not run the `klav-touchid` tests. It compiles
+`klav-forward` as a dependency of `klav-sdk`, but it does not run its tests.
 
 This fork's CI does not build macOS. Code gated on `unix` is compiled only
 on Linux, and code gated on `target_os = "macos"` is not compiled at all, so
