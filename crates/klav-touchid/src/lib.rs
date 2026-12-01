@@ -439,6 +439,7 @@ pub fn process_path(pid: i32) -> Option<std::path::PathBuf> {
 /// version of the process that last connected, sent or received on the
 /// socket (its `last_pid`), not necessarily the one that connected (ADR
 /// 0041 §1.1). `None` without the shim or when that process is gone.
+#[cfg(unix)]
 pub fn peer_token(fd: std::os::fd::BorrowedFd<'_>) -> Option<(i32, i32)> {
     #[cfg(klav_se_shim)]
     {
@@ -501,6 +502,7 @@ pub fn unique_id(pid: i32) -> Option<UniqueId> {
 /// of the Unix-socket connection whose own end is `fd` (`PROC_PIDLISTFDS`
 /// and `PROC_PIDFDSOCKETINFO`). `None` without the shim, when the process
 /// is gone, or when a read fails.
+#[cfg(unix)]
 pub fn holds_peer_end(pid: i32, fd: std::os::fd::BorrowedFd<'_>) -> Option<bool> {
     #[cfg(klav_se_shim)]
     {
