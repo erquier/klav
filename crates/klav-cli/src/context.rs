@@ -60,10 +60,5 @@ impl Ctx {
 
 /// The host name, as the default device name.
 pub(crate) fn hostname() -> String {
-    nix::unistd::gethostname()
-        .ok()
-        .and_then(|h| h.into_string().ok())
-        .map(|h| h.trim_end_matches(".local").to_owned())
-        .filter(|h| !h.is_empty())
-        .unwrap_or_else(|| "klav-cli".to_owned())
+    crate::platform::hostname()
 }

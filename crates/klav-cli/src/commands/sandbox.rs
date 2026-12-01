@@ -20,8 +20,6 @@ use klav_sdk::Agent;
 use klav_sdk::sandbox::{self, LiveSandbox, McpEndpoint, ProxyRoute, SandboxError, StartRequest};
 use klav_sdk::secret_file::SecretFile;
 use klav_sdk::{Redactor, StreamRedactor};
-use nix::sys::signal::{Signal, kill};
-use nix::unistd::Pid;
 use serde::Serialize;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
@@ -31,6 +29,7 @@ use crate::cli::{
 use crate::context::Ctx;
 use crate::error::{CliError, CliResult, EXIT_ACCOUNT_DELETING, EXIT_DENIED, EXIT_PAUSED, usage};
 use crate::output;
+use crate::platform::Stop;
 use crate::secret_files::Signals;
 
 /// The variable the command after `--` gets the package in.
@@ -610,15 +609,10 @@ async fn start_cmd(ctx: &Ctx, args: SandboxStartArgs) -> CliResult<()> {
     let status = loop {
         tokio::select! {
             status = child.wait() => break status?,
-            signal = signals.recv() => {
+            stop = signals.recv() => {
                 signalled = true;
-                // Ctrl-C already reaches the child through the terminal's
-                // process group; forward the others.
-                if signal != Signal::SIGINT
-                    && let Some(pid) = child.id()
-                    && let Ok(pid) = i32::try_from(pid)
-                {
-                    let _ = kill(Pid::from_raw(pid), signal);
+                if let Some(pid) = child.id() {
+                    crate::platform::forward(pid, stop);
                 }
             }
         }
@@ -667,16 +661,7 @@ async fn start_cmd(ctx: &Ctx, args: SandboxStartArgs) -> CliResult<()> {
     if cut {
         output::warn("the command's output was cut: it held back too much around the package");
     }
-    let code = match status.code() {
-        Some(code) => u8::try_from(code).unwrap_or(1),
-        None => {
-            use std::os::unix::process::ExitStatusExt;
-            status
-                .signal()
-                .and_then(|s| u8::try_from(128 + s).ok())
-                .unwrap_or(1)
-        }
-    };
+    let code = crate::platform::exit_code(status);
     if code == 0 {
         Ok(())
     } else {
@@ -697,11 +682,11 @@ async fn stop_unheld(agent: &Agent, route: &ProxyRoute, id: SandboxId) -> String
 
 /// The exit for a signal that came before the command ran: 128 plus its
 /// number, as a shell reports it.
-fn interrupted(signal: Signal, what: String) -> CliError {
+fn interrupted(stop: Stop, what: String) -> CliError {
     CliError::Coded {
-        code: u8::try_from(128 + signal as i32).unwrap_or(1),
+        code: stop.exit_code(),
         error: None,
-        message: format!("interrupted ({signal}) {what}"),
+        message: format!("interrupted ({}) {what}", stop.name()),
         next: None,
     }
 }

@@ -77,9 +77,7 @@ fn klav_command(env: &Env) -> CliResult<KlavCommand> {
             warning: None,
         });
     }
-    let writable = exe
-        .parent()
-        .is_some_and(|d| nix::unistd::access(d, nix::unistd::AccessFlags::W_OK).is_ok());
+    let writable = exe.parent().is_some_and(crate::platform::user_can_write);
     let warning = writable.then(|| {
         format!(
             "the entry runs {}, in a folder your user can write: another program running as you could replace it. The Klav app installs a link owned by root instead",
@@ -91,10 +89,17 @@ fn klav_command(env: &Env) -> CliResult<KlavCommand> {
 
 /// `/usr/local/bin/klav` is the app's link: owned by root and pointing at
 /// this `klav` (ADR 0027 §4).
+#[cfg(unix)]
 fn link_is_ours(link: &Path, exe: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     std::fs::symlink_metadata(link).is_ok_and(|m| m.file_type().is_symlink() && m.uid() == 0)
         && std::fs::canonicalize(link).is_ok_and(|p| p == exe)
+}
+
+/// Only the Mac app makes a link owned by root.
+#[cfg(not(unix))]
+fn link_is_ours(_link: &Path, _exe: &Path) -> bool {
+    false
 }
 
 /// `KLAV_HOME`, absolute, when it is not the default one: the client
@@ -110,7 +115,9 @@ fn home_for_entry(home: &Home, env: &Env) -> CliResult<Option<PathBuf>> {
     let dir = std::path::absolute(home.dir())
         .map_err(|e| CliError::Other(format!("KLAV_HOME {}: {e}", home.dir().display())))?;
     // Where `Home::from_env` looks without `KLAV_HOME`.
-    let default = if cfg!(target_os = "macos") {
+    let default = if cfg!(windows) {
+        Home::from_env_default()?
+    } else if cfg!(target_os = "macos") {
         env.home.join("Library/Application Support/klav")
     } else {
         std::env::var_os("XDG_CONFIG_HOME")

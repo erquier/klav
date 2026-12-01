@@ -8,8 +8,6 @@ use std::path::{Path, PathBuf};
 
 use klav_client::environments::EnvironmentDetail;
 use klav_core::model::item::FieldKind;
-use nix::sys::signal::{Signal, kill};
-use nix::unistd::Pid;
 use zeroize::Zeroizing;
 
 use crate::cli::RunArgs;
@@ -343,29 +341,15 @@ pub(crate) async fn run_cmd(ctx: &mut Ctx, args: RunArgs) -> CliResult<()> {
     let status = loop {
         tokio::select! {
             status = child.wait() => break status?,
-            signal = signals.recv() => {
-                // Ctrl-C already reaches the child through the terminal's
-                // process group; forward the others.
-                if signal != Signal::SIGINT
-                    && let Some(pid) = child.id()
-                    && let Ok(pid) = i32::try_from(pid)
-                {
-                    let _ = kill(Pid::from_raw(pid), signal);
+            stop = signals.recv() => {
+                if let Some(pid) = child.id() {
+                    crate::platform::forward(pid, stop);
                 }
             }
         }
     };
     cleanup.remove_all();
-    let code = match status.code() {
-        Some(code) => u8::try_from(code).unwrap_or(1),
-        None => {
-            use std::os::unix::process::ExitStatusExt;
-            status
-                .signal()
-                .and_then(|s| u8::try_from(128 + s).ok())
-                .unwrap_or(1)
-        }
-    };
+    let code = crate::platform::exit_code(status);
     if code == 0 {
         Ok(())
     } else {

@@ -9,6 +9,8 @@ use std::process::{Command, Stdio};
 use crate::error::{CliError, CliResult, usage};
 use crate::output;
 
+pub(crate) use crate::platform::Signals;
+
 /// Writes `content` to a new 0600 file at `path` that never shows partly
 /// written under its name, with `klav_sdk`'s writer
 /// ([`klav_sdk::secret_file::write_secret_file`]): a hard link from a
@@ -137,34 +139,6 @@ fn is_not_ignored(path: &Path) -> bool {
         .status();
     // 0: ignored; 1: not ignored; 128: not a repository (or other error).
     matches!(status, Ok(status) if status.code() == Some(1))
-}
-
-/// Signals that end a `klav` command waiting in the foreground.
-pub(crate) struct Signals {
-    int: tokio::signal::unix::Signal,
-    term: tokio::signal::unix::Signal,
-    hup: tokio::signal::unix::Signal,
-}
-
-impl Signals {
-    pub(crate) fn new() -> CliResult<Self> {
-        use tokio::signal::unix::{SignalKind, signal};
-        Ok(Self {
-            int: signal(SignalKind::interrupt())?,
-            term: signal(SignalKind::terminate())?,
-            hup: signal(SignalKind::hangup())?,
-        })
-    }
-
-    /// The next signal received.
-    pub(crate) async fn recv(&mut self) -> nix::sys::signal::Signal {
-        use nix::sys::signal::Signal;
-        tokio::select! {
-            _ = self.int.recv() => Signal::SIGINT,
-            _ = self.term.recv() => Signal::SIGTERM,
-            _ = self.hup.recv() => Signal::SIGHUP,
-        }
-    }
 }
 
 /// `90s`, `10m`, `1h` for messages.

@@ -16,6 +16,7 @@ mod error;
 mod input;
 mod mcp;
 mod output;
+mod platform;
 mod presence;
 mod project;
 mod search;

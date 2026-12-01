@@ -22,6 +22,7 @@ use clap::ValueEnum;
 use serde::Serialize;
 
 use crate::error::{CliResult, usage};
+use crate::platform::is_executable;
 
 /// When the table below was last checked against each client's docs.
 pub(crate) const CHECKED: &str = "2026-11-23";
@@ -137,11 +138,6 @@ impl Env {
             .clone()
             .unwrap_or_else(|| self.home.join(".claude"))
     }
-}
-
-fn is_executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
 /// The clients Klav knows. Their names are also the names of their agents

@@ -92,10 +92,7 @@ pub(crate) struct ProjectConfig {
 /// repository or the home directory, whichever comes first: a `klav.toml`
 /// in `/tmp` or another person's directory above does not apply.
 pub(crate) fn find(start: &Path) -> Option<PathBuf> {
-    find_within(
-        start,
-        std::env::var_os("HOME").map(PathBuf::from).as_deref(),
-    )
+    find_within(start, klav_client::home::user_dir().as_deref())
 }
 
 fn find_within(start: &Path, home: Option<&Path>) -> Option<PathBuf> {
