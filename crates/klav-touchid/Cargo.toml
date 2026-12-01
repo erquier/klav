@@ -12,6 +12,18 @@ build = "build.rs"
 [dependencies]
 zeroize = "1.9"
 
+# Windows port (ADR 0054): the same `windows-sys` that tokio already pulls in
+# (0.61.2 in `Cargo.lock`), so no new crate and no new version.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem",
+  "Win32_System_SystemServices",
+  "Win32_System_Threading",
+] }
+
 # The FFI to the Swift shim needs `unsafe` (ADR 0013), always with a
 # `// SAFETY:` comment, so this crate restates the workspace lints with
 # `unsafe_code = "warn"` instead of `forbid`, like `klav-ffi`.

@@ -50,6 +50,9 @@ fn the_language_and_a_process_path() {
 /// of the second layer-2 review): each call gets its own device's name,
 /// never another call's. `devname(3)`'s static buffer would let them mix.
 /// An unknown device number has no name.
+// Unix-only: it reads `/dev/null` device numbers through `MetadataExt::rdev`,
+// which does not exist on Windows (ADR 0054).
+#[cfg(unix)]
 #[test]
 fn device_names_from_concurrent_calls_never_mix() {
     use std::os::unix::fs::MetadataExt;

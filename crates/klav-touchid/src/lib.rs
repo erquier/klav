@@ -11,10 +11,14 @@
 
 // The FFI calls are the only `unsafe` in the crate; each block carries a
 // `// SAFETY:` comment (enforced by `clippy::undocumented_unsafe_blocks`).
-// Builds without the shim contain no `unsafe` and keep the lint active.
-#![cfg_attr(klav_se_shim, allow(unsafe_code))]
+// Builds without the shim and not on Windows contain no `unsafe` and keep
+// the lint active. On Windows the `unsafe` lives in `windows/` (ADR 0054).
+#![cfg_attr(any(klav_se_shim, windows), allow(unsafe_code))]
 
 use zeroize::Zeroizing;
+
+#[cfg(windows)]
+pub mod windows;
 
 /// Length of an uncompressed P-256 point.
 pub const POINT_LEN: usize = 65;
