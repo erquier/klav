@@ -34,7 +34,11 @@ zeroize = "1.9"
 
 [target.'cfg(unix)'.dependencies]
 # The credential proxy, run when this binary starts as `klav-proxy`
-# (argv[0], ADR 0036, layer 11). Unix only.
+# (argv[0]): the Mac app's LaunchAgent runs the proxy from the bundle's one
+# `klav` helper instead of a helper of its own, which would put the DMG
+# over ADR 0027 §5's 25 MB (ADR 0036, layer 11). No crate new to the lock.
+# Unix only: the proxy is not ported to Windows yet (docs/windows-port.md),
+# and the argv[0] switch in `main.rs` is Unix only too.
 klav-proxy.workspace = true
 nix = { version = "0.31", default-features = false, features = ["fs", "hostname", "signal", "term", "user"] }
 
