@@ -21,9 +21,6 @@ klav-daemon.workspace = true
 klav-forward.workspace = true
 klav-proto.workspace = true
 klav-touchid.workspace = true
-# Only to compare errnos in the secret-file writer (`secret_file`): same
-# version as the rest of the workspace, no features.
-nix = { version = "0.31", default-features = false }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 secrecy = "0.10"
 serde = { version = "1", features = ["derive"] }
@@ -33,6 +30,11 @@ tokio = { version = "1", features = ["io-util", "net", "process", "sync", "time"
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect"] }
 url = "2"
 zeroize = "1.9"
+
+# Only to compare errnos in the secret-file writer (`secret_file`): same
+# version as the rest of the workspace, no features.
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.31", default-features = false }
 
 [dev-dependencies]
 # The end-to-end tests edit the server's SQLite file while it is stopped, to

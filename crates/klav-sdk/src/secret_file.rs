@@ -125,7 +125,7 @@ pub fn write_secret_file(
 
 /// [`write_secret_file`] with the hard link as a parameter, so a test can
 /// stand in for a file system without hard links.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 fn write_with(
     path: &Path,
     content: &[u8],
@@ -265,11 +265,19 @@ impl SecretFile {
 ///
 /// The errno itself, not `ErrorKind`: on macOS, ENOTSUP (45) maps to no
 /// stable kind, and `PermissionDenied` covers EACCES as well as EPERM.
+#[cfg(unix)]
 fn is_no_link(e: &std::io::Error) -> bool {
     use nix::errno::Errno;
     e.raw_os_error().is_some_and(|n| {
         [Errno::ENOTSUP, Errno::EOPNOTSUPP, Errno::EPERM].contains(&Errno::from_raw(n))
     })
+}
+
+/// Elsewhere a failed hard link is never replaced by a rename (fail
+/// closed) until the Windows file protections exist.
+#[cfg(not(unix))]
+fn is_no_link(_e: &std::io::Error) -> bool {
+    false
 }
 
 /// How a temporary file's name ends, after its 16 hex digits.
@@ -511,7 +519,7 @@ fn random_u64() -> u64 {
     hasher.finish()
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::sync::Arc;
