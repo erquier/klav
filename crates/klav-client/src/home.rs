@@ -1,5 +1,6 @@
 //! The local state directory and safe file writes.
 
+use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -11,11 +12,64 @@ pub const HOME_ENV: &str = "KLAV_HOME";
 
 /// The directory holding one account's local state.
 ///
-/// Default: `$KLAV_HOME`, else `~/Library/Application Support/klav` on
-/// macOS and `$XDG_CONFIG_HOME/klav` (or `~/.config/klav`) elsewhere.
+/// Default: `$KLAV_HOME`, else `%LOCALAPPDATA%\klav` on Windows,
+/// `~/Library/Application Support/klav` on macOS and
+/// `$XDG_CONFIG_HOME/klav` (or `~/.config/klav`) elsewhere.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Home {
     dir: PathBuf,
+}
+
+/// The systems whose default state directory differs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Platform {
+    MacOs,
+    Windows,
+    Other,
+}
+
+impl Platform {
+    const fn current() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::MacOs
+        } else if cfg!(windows) {
+            Self::Windows
+        } else {
+            Self::Other
+        }
+    }
+}
+
+/// The default state directory, without `KLAV_HOME`, from the environment
+/// `var` reads. `Err` names the variable that is missing.
+fn default_dir(
+    platform: Platform,
+    var: impl Fn(&str) -> Option<OsString>,
+) -> Result<PathBuf, &'static str> {
+    let set = |name: &str| var(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    if platform == Platform::Windows {
+        // Never `HOME` or XDG: Git Bash sets them and PowerShell and the
+        // browsers don't, which would give one person two vaults.
+        return set("LOCALAPPDATA")
+            .map(|dir| dir.join("klav"))
+            .ok_or("LOCALAPPDATA");
+    }
+    let home = set("HOME").ok_or("HOME")?;
+    Ok(match platform {
+        Platform::MacOs => home.join("Library/Application Support/klav"),
+        _ => set("XDG_CONFIG_HOME")
+            .unwrap_or_else(|| home.join(".config"))
+            .join("klav"),
+    })
+}
+
+/// The person's home directory: `%USERPROFILE%` on Windows, `$HOME`
+/// elsewhere.
+pub fn user_dir() -> Option<PathBuf> {
+    let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    std::env::var_os(name)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
 }
 
 impl Home {
@@ -24,25 +78,19 @@ impl Home {
         if let Some(dir) = std::env::var_os(HOME_ENV).filter(|d| !d.is_empty()) {
             return Ok(Self::at(PathBuf::from(dir)));
         }
-        let home = std::env::var_os("HOME")
-            .filter(|h| !h.is_empty())
-            .map(PathBuf::from)
-            .ok_or_else(|| {
+        Ok(Self::at(Self::from_env_default()?))
+    }
+
+    /// The directory [`Home::from_env`] uses without `KLAV_HOME`.
+    pub fn from_env_default() -> ClientResult<PathBuf> {
+        Ok(
+            default_dir(Platform::current(), |name| std::env::var_os(name)).map_err(|missing| {
                 std::io::Error::new(
                     std::io::ErrorKind::NotFound,
-                    "HOME is not set; set KLAV_HOME",
+                    format!("{missing} is not set; set KLAV_HOME"),
                 )
-            })?;
-        let dir = if cfg!(target_os = "macos") {
-            home.join("Library/Application Support/klav")
-        } else {
-            std::env::var_os("XDG_CONFIG_HOME")
-                .filter(|d| !d.is_empty())
-                .map(PathBuf::from)
-                .unwrap_or_else(|| home.join(".config"))
-                .join("klav")
-        };
-        Ok(Self::at(dir))
+            })?,
+        )
     }
 
     /// A specific directory.
@@ -201,6 +249,62 @@ pub fn set_mode(path: &Path, mode: u32) -> ClientResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
+        move |name| {
+            pairs
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| OsString::from(value))
+        }
+    }
+
+    #[test]
+    fn windows_uses_localappdata_whatever_the_shell_sets() {
+        let git_bash = [
+            ("HOME", "/c/Users/José Pérez"),
+            ("XDG_CONFIG_HOME", "/tmp/xdg"),
+            ("LOCALAPPDATA", r"C:\Users\José Pérez\AppData\Local"),
+        ];
+        let powershell = [("LOCALAPPDATA", r"C:\Users\José Pérez\AppData\Local")];
+        let expected = PathBuf::from(r"C:\Users\José Pérez\AppData\Local").join("klav");
+        assert_eq!(
+            default_dir(Platform::Windows, env(&git_bash)),
+            Ok(expected.clone())
+        );
+        assert_eq!(
+            default_dir(Platform::Windows, env(&powershell)),
+            Ok(expected)
+        );
+    }
+
+    #[test]
+    fn windows_without_localappdata_names_it() {
+        let pairs = [("HOME", "/c/Users/ana"), ("LOCALAPPDATA", "")];
+        assert_eq!(
+            default_dir(Platform::Windows, env(&pairs)),
+            Err("LOCALAPPDATA")
+        );
+    }
+
+    #[test]
+    fn unix_defaults_are_unchanged() {
+        let home = [("HOME", "/home/ana")];
+        assert_eq!(
+            default_dir(Platform::Other, env(&home)),
+            Ok(PathBuf::from("/home/ana").join(".config").join("klav"))
+        );
+        assert_eq!(
+            default_dir(Platform::MacOs, env(&home)),
+            Ok(PathBuf::from("/home/ana").join("Library/Application Support/klav"))
+        );
+        let xdg = [("HOME", "/home/ana"), ("XDG_CONFIG_HOME", "/cfg")];
+        assert_eq!(
+            default_dir(Platform::Other, env(&xdg)),
+            Ok(PathBuf::from("/cfg").join("klav"))
+        );
+        assert_eq!(default_dir(Platform::Other, env(&[])), Err("HOME"));
+    }
 
     #[test]
     fn private_files_are_0600_and_atomic() {
