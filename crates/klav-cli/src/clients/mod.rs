@@ -832,28 +832,36 @@ mod tests {
         }
     }
 
-    // The paths are the macOS app's; `command_shown` only knows Unix-style
-    // paths until the Windows client paths land (docs/windows-port.md).
-    #[cfg(unix)]
     #[test]
     fn this_klavs_own_path_is_shown_even_with_spaces() {
-        let own = Path::new("/Applications/Klav 2.app/Contents/Helpers/klav");
-        let command = "/Applications/Klav 2.app/Contents/Helpers/klav";
+        // A path with spaces, as the macOS app has it and as a Program Files
+        // install would on Windows.
+        let (command, other, sep) = if cfg!(windows) {
+            (
+                r"C:\Program Files\Klav 2\klav.exe",
+                r"C:\Program Files\Klav\klav.exe",
+                '\\',
+            )
+        } else {
+            (
+                "/Applications/Klav 2.app/Contents/Helpers/klav",
+                "/Applications/Klav.app/Contents/Helpers/klav",
+                '/',
+            )
+        };
+        let own = Path::new(command);
         assert!(command_shown(command, Some(own)));
         // Another klav's path with spaces is not recognized.
         assert!(!command_shown(command, None));
-        assert!(!command_shown(
-            command,
-            Some(Path::new("/Applications/Klav.app/Contents/Helpers/klav"))
-        ));
+        assert!(!command_shown(command, Some(Path::new(other))));
         // Only that very path: anything around it stays hidden.
         for edited in [
-            "TOKEN=sk-1 /Applications/Klav 2.app/Contents/Helpers/klav",
-            "/Applications/Klav 2.app/Contents/Helpers/klav --key sk-2",
-            "/Applications/Klav 2.app/Contents/Helpers/klav ",
-            "/Applications/Klav 2.app/Contents/Helpers/klav/",
+            format!("TOKEN=sk-1 {command}"),
+            format!("{command} --key sk-2"),
+            format!("{command} "),
+            format!("{command}{sep}"),
         ] {
-            assert!(!command_shown(edited, Some(own)), "{edited}");
+            assert!(!command_shown(&edited, Some(own)), "{edited}");
         }
         assert!(command_shown("/usr/local/bin/klav", Some(own)));
         // What `klav client connect` writes for this klav, shown (and so

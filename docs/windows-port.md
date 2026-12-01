@@ -28,7 +28,6 @@ turns the signed manifests into CRLF and their signatures stop verifying.
 | `klav-sdk` `config::tests::a_config_others_can_change_is_refused` | it checks Unix file modes |
 | `klav-cli` `clients::files::tests::links_are_followed_and_dangling_ones_refused` | symlinks |
 | `klav-cli` `clients::tests::system_directories_on_path_are_read_under_the_root` | it sets Unix executable bits and reads a Unix `PATH` |
-| `klav-cli` `clients::tests::this_klavs_own_path_is_shown_even_with_spaces` | the paths are the macOS app's, and `command_shown` only knows paths that start with `/` until the Windows client paths land (milestone 4) |
 | `klav-cli` `commands::env::tests::scan_never_follows_links_or_takes_directories` | symlinks |
 | `klav-cli` `project::tests::files_cannot_leave_the_project_through_a_link` | symlinks |
 | `klav-cli` `commands::inject` tests | they exercise the named-pipe and file-cleanup paths, which are Unix-only for now |
@@ -40,7 +39,7 @@ Some tests that do run on Windows skip their file-mode assertions there
 ## Known gaps in the tests
 
 The integration tests of `klav-server`, `klav-client`, `klav-sdk`,
-`klav-daemon` and `klav-ffi` still write their SQLite URLs as
+`klav-daemon`, `klav-ffi` and `klav-cli` still write their SQLite URLs as
 `sqlite://<path>`, which Windows parses as a host and a port. The library
 tests use `db::sqlite_url` instead (`sqlite:///C:/dir/file.db` on Windows,
 the same URL as before on Unix). The integration tests are not part of
