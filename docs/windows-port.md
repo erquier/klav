@@ -7,6 +7,23 @@ Milestone 1: the crates build and their portable tests pass on Windows.
 refuses to serve: the file protections and the transport are not built yet.
 Use test data only.
 
+## Files are written without protection
+
+The libraries do not protect the files they write on Windows. In
+`klav-client`, `home::create_private` and `home::set_mode` do nothing
+outside Unix, so `write_private`, the secret key, `session.bin` and the
+cache get the permissions they inherit. `klav-sdk` does the same for the
+agent keys (`keystore.rs`) and the config (`config.rs`), whose
+`check_private` checks also pass on any file, and `secret_file.rs` applies
+`0o600` only on Unix.
+
+Today only `klav` reaches these paths on Windows, and the
+`KLAV_WINDOWS_PREVIEW` guard blocks it. Any new binary that links
+`klav-client` or `klav-sdk` would write unprotected files on Windows.
+
+The first step of milestone 2 (protection P2) is to make these functions
+fail closed on non-Unix targets until owner-only access lists exist.
+
 ## Not on Windows
 
 - `klav sandbox`, `klav proxy local`, `klav inject --fifo`
