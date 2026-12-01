@@ -574,19 +574,16 @@ mod tests {
 
     #[test]
     fn create_private_keep_does_not_truncate_and_new_refuses_an_existing_file() {
-        use std::io::{Read, Write};
+        use std::io::Write;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("lock");
         create_private_keep(&path)
             .unwrap()
             .write_all(b"abc")
             .unwrap();
-        let mut text = String::new();
-        create_private_keep(&path)
-            .unwrap()
-            .read_to_string(&mut text)
-            .unwrap();
-        assert_eq!(text, "abc");
+        // The handle is write-only on Unix, so reopen and read by path.
+        drop(create_private_keep(&path).unwrap());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "abc");
         let err = create_private_new(&path).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
     }
