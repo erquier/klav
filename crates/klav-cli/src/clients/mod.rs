@@ -832,6 +832,9 @@ mod tests {
         }
     }
 
+    // The paths are the macOS app's; `command_shown` only knows Unix-style
+    // paths until the Windows client paths land (docs/windows-port.md).
+    #[cfg(unix)]
     #[test]
     fn this_klavs_own_path_is_shown_even_with_spaces() {
         let own = Path::new("/Applications/Klav 2.app/Contents/Helpers/klav");
