@@ -182,6 +182,12 @@ Back as A: `.\target\debug\klav.exe lock --stop`, then
 `klavd` closes its process to your user except for querying, waiting and
 ending it, so that you can always stop it.
 
+Task Manager usually runs elevated for an administrator account, and then
+End task works through `SeDebugPrivilege` whatever the mask says. So M4
+measures R3 only when you are signed in with a standard account; from an
+administrator account it shows only that End task works, and the real check
+of R3 is the non-elevated `taskkill /F` of M5.
+
 1. `.\target\debug\klav.exe unlock` and note the pid from its last line (or
    from `.\target\debug\klav.exe status`).
 2. Task Manager (Ctrl+Shift+Esc), Details. Find `klavd.exe` with that pid;

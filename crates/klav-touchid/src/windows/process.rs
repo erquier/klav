@@ -26,12 +26,14 @@ const DETACHED: u32 = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
 /// child. A job that does not allow breaking away refuses with
 /// `ERROR_ACCESS_DENIED`; then the child is started inside it.
 ///
-/// The child gets the standard handles `command` names and none of this
-/// process's own: they are made non-inheritable first. Otherwise a `klavd`
-/// started from `klav ... | more` or by a browser would keep the caller's
-/// pipes open for as long as it runs, and whoever reads them would wait for
-/// ever. `Stdio::inherit` keeps working for later children: std duplicates
-/// the handles it passes on.
+/// The child gets the standard handles `command` names, not this process's
+/// own standard handles: those are made non-inheritable first. Otherwise a
+/// `klavd` started from `klav ... | more` or by a browser would keep the
+/// caller's stdin, stdout or stderr pipe open for as long as it runs, and
+/// whoever reads it would wait for ever. `Stdio::inherit` keeps working for
+/// later children: std duplicates the handles it passes on. Any other
+/// inheritable handle this process holds can still reach the child; closing
+/// that would need `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`.
 pub fn spawn_detached(command: &mut Command) -> io::Result<Child> {
     keep_std_handles_to_ourselves();
     command.creation_flags(DETACHED | CREATE_BREAKAWAY_FROM_JOB);

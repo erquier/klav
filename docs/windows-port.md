@@ -47,8 +47,11 @@ ID would be asked) start `klavd` when none serves the home. On Windows:
   `klavd` too. Manual test M10 checks it.
 - stdin and stdout are null and stderr goes to `KLAV_HOME\klavd.log`,
   created owner-only. The caller's own standard handles are made
-  non-inheritable first, so `klavd` never keeps open a pipe of whoever
-  started it (`klav ... | more`, a browser, an agent's tool).
+  non-inheritable first, so `klavd` does not keep open the stdin, stdout or
+  stderr pipe of whoever started it (`klav ... | more`, a browser, an
+  agent's tool). Any other inheritable handle the caller holds (one it
+  inherited itself, say) can still reach `klavd`; closing that needs
+  `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` and is not done.
 - Restricting `klavd` (P6) stops it from creating anonymous pipes (R4).
   That does not matter here: the process that starts `klavd` is `klav`.
 
@@ -93,9 +96,11 @@ Decided on 2026-12-02 not to fix in milestone 2:
   terminal. In a console with no window (the console of an agent's tool)
   such a question can wait for ever instead of ending with "no terminal".
   Give the password with `--password-stdin` there.
-- **Ctrl+Break at a question leaves the console without echo.** Ctrl+C is
-  read as a character and the console mode is restored; Ctrl+Break ends
-  `klav` without restoring it. Close that tab or window and open a new one.
+- **Ctrl+Break at a question leaves the console without echo.** In the
+  console question of R11, Ctrl+C is read as a character and the console
+  mode is restored; Ctrl+Break ends `klav` without restoring it. The
+  `rpassword` prompts were not measured. Close that tab or window and open a
+  new one.
 
 ## Residual risks
 
