@@ -364,8 +364,33 @@ pub(crate) fn read_on_terminal(prompt: &str) -> Result<Zeroizing<String>, Unaske
     line
 }
 
-/// Windows has no question on the console yet: never ask.
-#[cfg(not(unix))]
+/// Windows: the question is asked on the console (`CONIN$`), without echo,
+/// and only when a console with a window exists (R11): the console of a tool
+/// that runs `klav` has none, and a question there would wait for ever.
+/// Ctrl-C reaches it as a character (processed input off), type-ahead is
+/// thrown away before the prompt, and what is still queued after the answer
+/// is thrown away before the console mode is restored, as on Unix.
+#[cfg(windows)]
+pub(crate) fn read_on_terminal(prompt: &str) -> Result<Zeroizing<String>, Unasked> {
+    use klav_touchid::windows::console::{ConsoleError, Question};
+    let mut question = Question::open().map_err(|e| match e {
+        ConsoleError::NoTerminal => Unasked::NoTerminal,
+        ConsoleError::Failed(m) => Unasked::Failed(format!("the terminal: {m}")),
+    })?;
+    let failed = |e: ConsoleError| Unasked::Failed(format!("the terminal: {e}"));
+    question.discard_typeahead().map_err(failed)?;
+    question.write_prompt(prompt).map_err(failed)?;
+    let line = read_line(&mut question);
+    question.drain();
+    // The answer was not echoed, Enter included: end the prompt's line, as
+    // the Unix `Restore` does. Best effort.
+    let _ = question.write_prompt("\r\n");
+    drop(question);
+    line
+}
+
+/// Neither Unix nor Windows: never ask.
+#[cfg(not(any(unix, windows)))]
 pub(crate) fn read_on_terminal(_prompt: &str) -> Result<Zeroizing<String>, Unasked> {
     Err(Unasked::NoTerminal)
 }
@@ -1125,6 +1150,45 @@ mod tests {
         assert_eq!(read(&exact).unwrap().len(), MAX_PASSWORD);
     }
 
+    /// A reader that hands out one byte per call, as the Windows console
+    /// does for a character it encoded, so a UTF-8 character arrives split
+    /// across reads.
+    struct OneByte<'a>(&'a [u8]);
+
+    impl Read for OneByte<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            match (self.0.split_first(), buf.first_mut()) {
+                (Some((&b, rest)), Some(slot)) => {
+                    *slot = b;
+                    self.0 = rest;
+                    Ok(1)
+                }
+                _ => Ok(0),
+            }
+        }
+    }
+
+    /// What the Windows console delivers (UTF-8 of each character, Enter as
+    /// `\r`) reads as on Unix: `ñandú` is 5 characters and 7 bytes, also
+    /// when each byte comes in a read of its own. Ctrl-Z (0x1A), which the
+    /// console sends as a character, is dropped.
+    #[test]
+    fn the_console_answer_reads_as_on_a_terminal() {
+        let typed = "ñandú\r".as_bytes();
+        let all = read_line(typed).unwrap();
+        assert_eq!(all.as_str(), "ñandú");
+        assert_eq!((all.chars().count(), all.len()), (5, 7));
+        let split = read_line(OneByte(typed)).unwrap();
+        assert_eq!(split.as_str(), "ñandú");
+        let n = "ñ".as_bytes();
+        let ctrl_z = [n[0], n[1], 0x1a, b'a', b'\r'];
+        assert_eq!(read_line(OneByte(&ctrl_z)).unwrap().as_str(), "ña");
+        assert!(matches!(
+            read_line(OneByte(&[0xc3, 0x03])),
+            Err(Unasked::Canceled)
+        ));
+    }
+
     /// Every byte an edit erases is zeroed in the buffer at once, not left
     /// behind past the line's end.
     #[test]
@@ -1205,12 +1269,77 @@ mod tests {
     }
 }
 
-#[cfg(all(test, windows))]
+#[cfg(test)]
+#[cfg(windows)]
 mod windows_tests {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
     use super::*;
 
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const CHILD: &str = "presence::windows_tests::ask_in_a_child";
+    const RESULT: &str = "klav-presence-result=";
+
+    /// Runs in a child copy of this test binary (below): asks on its
+    /// console and writes what came back to the file named by its
+    /// `klav-presence-result=PATH` argument (an extra test filter that
+    /// matches nothing under `--exact`). Without that argument it does
+    /// nothing, so `cargo test -- --ignored` never waits on a console.
     #[test]
-    fn no_question_is_asked_on_windows_yet() {
-        assert!(matches!(read_on_terminal("x"), Err(Unasked::NoTerminal)));
+    #[ignore = "a helper: the test below runs it in a child process"]
+    fn ask_in_a_child() {
+        let Some(path) = std::env::args().find_map(|a| a.strip_prefix(RESULT).map(str::to_owned))
+        else {
+            return;
+        };
+        let outcome = match read_on_terminal("x") {
+            Ok(_) => "answered".to_owned(),
+            Err(Unasked::NoTerminal) => "no-terminal".to_owned(),
+            Err(other) => format!("{other:?}"),
+        };
+        std::fs::write(path, outcome).expect("the result file");
+    }
+
+    /// R11 through `klav` itself: in a console without a window (what an
+    /// agent's tool gives the programs it runs), with stdin from NUL, the
+    /// question is "no terminal" at once, never a wait for keys. Run in a
+    /// `CREATE_NO_WINDOW` child so that `cargo test` from a real console
+    /// window never asks there.
+    #[test]
+    fn a_console_without_a_window_is_no_terminal() {
+        let path = std::env::temp_dir().join(format!(
+            "klav-presence-no-window-{}.txt",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let started = Instant::now();
+        let mut child = Command::new(std::env::current_exe().expect("this test binary"))
+            .args(["--exact", "--ignored", "--test-threads=1", CHILD])
+            .arg(format!("{RESULT}{}", path.display()))
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("start the child");
+        let status = loop {
+            if let Some(status) = child.try_wait().expect("try_wait") {
+                break Some(status);
+            }
+            if started.elapsed() > Duration::from_secs(5) {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let elapsed = started.elapsed();
+        let outcome = std::fs::read_to_string(&path).unwrap_or_default();
+        let _ = std::fs::remove_file(&path);
+        assert!(status.is_some_and(|s| s.success()), "child: {status:?}");
+        assert!(elapsed < Duration::from_secs(2), "took {elapsed:?}");
+        assert_eq!(outcome, "no-terminal");
     }
 }

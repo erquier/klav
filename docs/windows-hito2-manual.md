@@ -124,3 +124,117 @@ Optional, same setup, one at a time, with a fresh `unlock` before each:
 
 Delete the test home afterwards:
 `Remove-Item -Recurse "$env:KLAV_HOME"`.
+
+## M6. The master password is asked on a real console (P11, R11)
+
+`klav` asks on the console (`CONIN$`), never on stdin, with echo off, and
+only when the console has a window (R11). Windows Terminal and VS Code run
+programs on a pseudo console (ConPTY), `cmd` from Win+R on the classic console
+host, and Git Bash (mintty) gives native programs a pseudo console too. All of
+them must ask. CI only covers ConPTY driven by a test, never a keyboard.
+
+Two checks in each console below. In Git Bash use `./target/debug/klav.exe`
+and `$TEMP` style paths; the commands are otherwise the same.
+
+**Check A, the console question alone.** It runs the test helper of
+`klav-touchid` in this console; it prints counts, never the text:
+
+```powershell
+cargo test -p klav-touchid --lib -- --exact --ignored --test-threads=1 windows::console::ask::ask klav-ask:result=klav-ask.txt
+Get-Content crates\klav-touchid\klav-ask.txt
+Remove-Item crates\klav-touchid\klav-ask.txt
+```
+
+1. At `Password: ` type `ñandú` and press Enter. Nothing may appear while
+   you type. Expected: the console says `got 5 characters, 7 bytes`, and the
+   result file has `outcome=ok`, `chars=5`, `bytes=7`, `restored=true`, and a
+   `mode_during` without the bits 0x1, 0x2, 0x4 and 0x200.
+2. Run it again, type `ab`, press Ctrl-C. Expected: `canceled`,
+   `outcome=canceled`, `restored=true`, and the console is not closed. Type
+   at the next shell prompt: it must echo normally.
+3. Run it again and paste a text of two lines. Expected: only the first line
+   is counted, and the second never appears at the next shell prompt.
+4. Run it again and type `😀` and Enter. Expected: `got 1 characters,
+   4 bytes`.
+
+`cargo test` itself reports the helper as failed when it ends with Ctrl-C (the
+helper leaves with its own exit code); only the result file counts.
+
+**Check B, `klav` itself.** It needs `klavd` running and unlocked. Until
+`klav` can start `klavd` on Windows (`spawn_daemon` still refuses there),
+start it by hand in a second window with the same `KLAV_HOME` and
+`KLAV_WINDOWS_PREVIEW`, and leave it running:
+
+```powershell
+$env:KLAV_WINDOWS_PREVIEW = "1"
+$env:KLAV_HOME = "$env:TEMP\klav-manual ñ"
+.\target\debug\klavd.exe
+```
+
+Then, back in the console under test, `.\target\debug\klav.exe unlock` and
+loosen the presence setting, which asks for the master password through this
+question:
+
+```powershell
+.\target\debug\klav.exe presence window
+.\target\debug\klav.exe presence window always    # tightening asks nothing
+.\target\debug\klav.exe presence window unlocked  # asks
+```
+
+1. The last command shows `klav: master password for ...`, what it confirms,
+   and `Master password for <email>: `. Type the test account's master
+   password (nothing is echoed) and Enter. Expected: the setting changes, and
+   the shell prompt starts on a new line.
+2. Run `presence window always`, then `presence window unlocked` again and
+   press Ctrl-C at the question. Expected: `canceled: no master password was
+   sent`, the setting stays `always`, and the console echoes normally again.
+3. Leave it as you found it with `presence window always`.
+
+Consoles, each one with checks A and B:
+
+| Console | How to open it | Expected |
+|---|---|---|
+| Windows Terminal, PowerShell | Start, Terminal, a PowerShell tab | asks |
+| Classic console host | Win+R, `conhost.exe cmd.exe`, Enter | asks |
+| VS Code terminal | Terminal, New Terminal (PowerShell or cmd) | asks |
+| Git Bash (mintty) | Start, Git Bash; run in the foreground, no redirection | asks |
+
+**If a real console says "no terminal"** (check A gives `outcome=no-terminal`,
+check B exits with code 9): run check A again with `klav-ask:probe` added after
+`klav-ask:result=klav-ask.txt` and write down `console_window`,
+`conin_open` and `question` in the ledger. `console_window=false` in a console
+a person can type in means R11 is wrong for that console: stop, do not work
+around it, and apply R11's plan B (replace the window check by a read time
+limit) in a task of its own. If Git Bash shows no prompt at all, end the helper
+from another window by its exact PID (`Get-Process -Id <pid>`, then
+`Stop-Process -Id <pid>`) and write that down.
+
+## M7. No question where nobody can type (P11, R11)
+
+The console of a tool that runs programs for an agent (Claude Code's, for
+example) is a hidden console with no window: `CONIN$` opens there, but a
+question would wait for ever. `klav` must say "no terminal" at once instead.
+
+1. From the Claude Code tool (its Bash), in the repository root:
+
+   ```bash
+   cargo test -p klav-touchid --lib -- --exact --ignored --test-threads=1 windows::console::ask::ask klav-ask:result=klav-ask.txt klav-ask:probe
+   cat crates/klav-touchid/klav-ask.txt
+   ```
+
+   Expected: `console_window=false`, `conin_open=ok`, `question=no-terminal`.
+2. Without `klav-ask:probe` the same command must end at once (well under
+   2 s) with `outcome=no-terminal` in the result file. Never run it there
+   without that check working first: if it waited, nobody could answer it.
+   Use `timeout 10` in front of it the first time.
+3. `klav` itself, from the same tool, with `klavd` running (started by hand
+   as in M6 check B, with the same `KLAV_HOME`) and unlocked: `timeout 10
+   ./target/debug/klav.exe presence window unlocked`. Expected: exit code 9
+   at once, with `klav has no terminal to ask for the master password on`
+   and a `Next:` line that says `--password-stdin` doesn't count as
+   presence. The setting does not change.
+4. Remove `crates/klav-touchid/klav-ask.txt`.
+
+**If step 1 says `question=question_opened`** or step 2 or 3 waits until
+`timeout` ends it: the tool's console has a window on this machine, so R11
+does not tell it apart. Write down the probe's fields and apply R11's plan B.

@@ -1911,6 +1911,7 @@ dependencies = [
  "klav-proto",
  "klav-proxy",
  "klav-sdk",
+ "klav-touchid",
  "nix",
  "rpassword",
  "secrecy",

@@ -42,6 +42,11 @@ zeroize = "1.9"
 klav-proxy.workspace = true
 nix = { version = "0.31", default-features = false, features = ["fs", "hostname", "signal", "term", "user"] }
 
+[target.'cfg(windows)'.dependencies]
+# The master password question on the console (P11, ADR 0054): the only
+# `unsafe` of the Windows port lives in klav-touchid.
+klav-touchid.workspace = true
+
 [dev-dependencies]
 # The end-to-end test of preferences an agent wrote edits the test
 # server's SQLite file while it is stopped, as klav-client's tests do.
