@@ -301,3 +301,17 @@ impl Ticks {
         )
     }
 }
+
+/// Asks on each tick whether the screen is locked (macOS through the shim,
+/// `false` elsewhere).
+pub(in crate::server) struct ScreenWatch;
+
+impl ScreenWatch {
+    pub(in crate::server) fn new() -> Self {
+        Self
+    }
+
+    pub(in crate::server) fn locked(&mut self) -> bool {
+        klav_touchid::screen_locked()
+    }
+}

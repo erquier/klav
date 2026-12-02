@@ -1273,7 +1273,7 @@ enum LockReason {
     WallForward { wall: Duration, awake: Duration },
     /// No clock that runs during sleep: the wall clock went back.
     WallBack(Duration),
-    /// The screen locked (macOS).
+    /// The screen locked (macOS and Windows).
     ScreenLocked,
 }
 
@@ -1334,6 +1334,21 @@ fn log_lock(reason: LockReason) {
     eprintln!("klavd: locked on its own at {}: {reason}", rfc3339(at));
 }
 
+/// Windows: the screen-lock check could not tell for three ticks in a row
+/// (R10). `signals` is what the two system calls answered; nothing about
+/// the account. The vault stays as it was.
+#[cfg(windows)]
+#[allow(clippy::print_stderr)]
+fn log_screen_unknown(signals: &str) {
+    let at = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    eprintln!(
+        "klavd: cannot tell whether the screen is locked at {}: {signals}",
+        rfc3339(at)
+    );
+}
+
 /// Unix seconds as `2026-11-13T18:22:05Z` (UTC): the same as `build.rs`'s,
 /// which `--version` uses.
 fn rfc3339(secs: u64) -> String {
@@ -1361,6 +1376,7 @@ fn rfc3339(secs: u64) -> String {
 async fn watch(state: Arc<State>) {
     let mut wall = SystemTime::now();
     let mut last = Ticks::now();
+    let mut screen = ScreenWatch::new();
     loop {
         tokio::time::sleep(TICK).await;
         let (now_wall, now) = (SystemTime::now(), Ticks::now());
@@ -1383,7 +1399,8 @@ async fn watch(state: Arc<State>) {
         let idle = slot.last_use().elapsed() >= state.config.idle_lock;
         let reason = slept
             .or_else(|| idle.then_some(LockReason::Idle(state.config.idle_lock)))
-            .or_else(|| klav_touchid::screen_locked().then_some(LockReason::ScreenLocked));
+            // Inline: on Windows about 1 ms, at most about 2 ms (R10).
+            .or_else(|| screen.locked().then_some(LockReason::ScreenLocked));
         if let Some(reason) = reason {
             log_lock(reason);
             state.lock_now();

@@ -109,6 +109,33 @@ impl Ticks {
     }
 }
 
+/// Asks on each tick whether the screen is locked: the session's lock flag
+/// and the input desktop, one WTS call of about 1 ms (R10). When neither
+/// signal can tell, the answer is "not locked" (the sleep and idle locks
+/// still run), and three such ticks in a row write one line to the log.
+pub(in crate::server) struct ScreenWatch {
+    unknown: klav_touchid::windows::session::UnknownRun,
+}
+
+impl ScreenWatch {
+    pub(in crate::server) fn new() -> Self {
+        Self {
+            unknown: klav_touchid::windows::session::UnknownRun::default(),
+        }
+    }
+
+    pub(in crate::server) fn locked(&mut self) -> bool {
+        use klav_touchid::windows::session::{self, ScreenState};
+        let state = session::screen_state();
+        if self.unknown.push(&state)
+            && let ScreenState::Unknown(signals) = &state
+        {
+            crate::server::log_screen_unknown(signals);
+        }
+        state.is_locked()
+    }
+}
+
 /// A clock that keeps running while the machine sleeps (`QueryInterruptTime`).
 pub(in crate::server) fn sleep_clock() -> Option<Duration> {
     clock::sleep_clock()

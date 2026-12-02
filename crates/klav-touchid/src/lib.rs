@@ -645,14 +645,18 @@ pub fn boot_time() -> Option<u64> {
 }
 
 /// Whether the login session's screen is locked (false without a GUI
-/// session or without the shim).
+/// session, and false without the shim except on Windows).
 pub fn screen_locked() -> bool {
+    // Windows: the session's lock flag and the input desktop, no shim (ADR
+    // 0054, R10). About 1 ms per call; `false` when it cannot tell.
+    #[cfg(windows)]
+    return windows::session::screen_locked();
     #[cfg(klav_se_shim)]
     {
         // SAFETY: no arguments; reads the CoreGraphics session dictionary.
         unsafe { shim::klav_screen_locked() == 1 }
     }
-    #[cfg(not(klav_se_shim))]
+    #[cfg(not(any(klav_se_shim, windows)))]
     false
 }
 

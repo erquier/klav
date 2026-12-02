@@ -8,3 +8,4 @@ pub mod pipe;
 pub mod procpath;
 pub mod protect;
 pub mod security;
+pub mod session;
