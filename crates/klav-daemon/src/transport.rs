@@ -87,7 +87,11 @@ mod imp {
         let client = klav_touchid::windows::pipe::connect(name).await?;
         let own = klav_touchid::windows::peer::current_user_sid_string()?;
         let id = klav_touchid::windows::peer::server_identity(&client)?;
-        klav_touchid::windows::peer::verify_server(&id, &own, &crate::client::expected_server()?)?;
+        klav_touchid::windows::peer::verify_server_image(
+            &id,
+            &own,
+            &crate::client::expected_server()?,
+        )?;
         Ok(Stream::Client(client))
     }
 

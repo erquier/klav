@@ -278,13 +278,6 @@ pub(crate) fn normalize_path(path: &Path) -> PathBuf {
 /// the same folder. Paths are compared lowercased with the `\\?\` prefix
 /// stripped on both sides.
 pub fn verify_server(id: &ServerIdentity, own_user_sid: &str, own_exe: &Path) -> io::Result<()> {
-    if own_user_sid.is_empty() || id.user_sid != own_user_sid {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "pipe server runs as a different user",
-        ));
-    }
-    let image = normalize_path(&id.image);
     let own = normalize_path(own_exe);
     let expected = if own.file_name().is_some_and(|n| n == DAEMON_EXE) {
         own
@@ -297,7 +290,25 @@ pub fn verify_server(id: &ServerIdentity, own_user_sid: &str, own_exe: &Path) ->
         })?;
         own_dir.join(DAEMON_EXE)
     };
-    if image != expected {
+    verify_server_image(id, own_user_sid, &expected)
+}
+
+/// The server is us (same user SID) and its image is exactly `image`
+/// (compared lowercased, without the `\\?\` prefix). [`verify_server`] works
+/// the path out; a program that serves in its own process, as the tests of
+/// `klav-daemon` do, passes its own executable.
+pub fn verify_server_image(
+    id: &ServerIdentity,
+    own_user_sid: &str,
+    image: &Path,
+) -> io::Result<()> {
+    if own_user_sid.is_empty() || id.user_sid != own_user_sid {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "pipe server runs as a different user",
+        ));
+    }
+    if normalize_path(&id.image) != normalize_path(image) {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "pipe server image is not the expected klavd.exe",
@@ -486,5 +497,20 @@ mod tests {
         let image = process_image_path(me).unwrap();
         let exe = std::env::current_exe().unwrap();
         assert_eq!(normalize_path(&image), normalize_path(&exe));
+    }
+
+    #[test]
+    fn an_exact_image_is_compared_as_is_whatever_its_name() {
+        let me = r"C:\Dev\target\debug\deps\klav_daemon-abc.exe";
+        verify_server_image(&id(MY_SID, me), MY_SID, Path::new(me)).unwrap();
+        verify_server_image(
+            &id(MY_SID, r"\\?\C:\DEV\target\debug\deps\KLAV_DAEMON-ABC.EXE"),
+            MY_SID,
+            Path::new(me),
+        )
+        .unwrap();
+        assert!(verify_server_image(&id(MY_SID, OWN), MY_SID, Path::new(me)).is_err());
+        assert!(verify_server_image(&id("S-1-5-21-9", me), MY_SID, Path::new(me)).is_err());
+        assert!(verify_server_image(&id("", me), "", Path::new(me)).is_err());
     }
 }

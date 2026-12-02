@@ -59,8 +59,10 @@ pub fn touch_id_enrolled(home: &Home) -> bool {
 #[cfg(windows)]
 static EXPECTED_SERVER: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
-/// Tests, and installers that put `klavd.exe` somewhere else, say where the
-/// server must be (R13). The first call wins. Only this process can call it.
+/// Tests, and installers that put `klavd.exe` somewhere else, say which
+/// executable the server must be (R13): the exact image, whatever its name.
+/// A test that serves in its own process passes its own executable. The first
+/// call wins. Only this process can call it.
 #[cfg(windows)]
 pub fn set_expected_server(path: PathBuf) {
     let _ = EXPECTED_SERVER.set(path);
