@@ -36,7 +36,7 @@ where
 {
     server.stop();
     sqlx::any::install_default_drivers();
-    let url = format!("sqlite://{}", server.dir.path().join("klav.db").display());
+    let url = server.database_url();
     let pool = AnyPoolOptions::new()
         .max_connections(1)
         .connect(&url)

@@ -130,10 +130,7 @@ async fn a_bad_invite_fails_before_the_kit() {
     sqlx::any::install_default_drivers();
     let db = AnyPoolOptions::new()
         .max_connections(1)
-        .connect(&format!(
-            "sqlite://{}",
-            server.dir.path().join("klav.db").display()
-        ))
+        .connect(&server.database_url())
         .await
         .unwrap();
     sqlx::query("UPDATE registration_invites SET expires_at = 1 WHERE id = $1")

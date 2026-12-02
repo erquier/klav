@@ -134,7 +134,7 @@ async fn the_proxy_setting_syncs_and_fails_closed() {
 async fn written_by(server: &mut ServerProcess, loc: ItemLocation, agent: AgentId) {
     server.stop();
     sqlx::any::install_default_drivers();
-    let url = format!("sqlite://{}", server.dir.path().join("klav.db").display());
+    let url = server.database_url();
     let pool = AnyPoolOptions::new()
         .max_connections(1)
         .connect(&url)

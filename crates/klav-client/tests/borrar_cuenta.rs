@@ -46,7 +46,7 @@ fn now_ms() -> i64 {
 /// WAL mode takes a second connection).
 async fn server_db(server: &ServerProcess) -> AnyPool {
     sqlx::any::install_default_drivers();
-    let url = format!("sqlite://{}", server.dir.path().join("klav.db").display());
+    let url = server.database_url();
     AnyPoolOptions::new()
         .max_connections(1)
         .connect(&url)
