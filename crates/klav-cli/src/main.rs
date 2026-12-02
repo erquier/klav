@@ -100,23 +100,6 @@ fn started_as_proxy() -> bool {
 #[cfg(unix)]
 pub(crate) const PROXY_ARGV0: &str = "klav-proxy";
 
-/// Lets a developer use an unfinished Windows build.
-const PREVIEW_ENV: &str = "KLAV_WINDOWS_PREVIEW";
-
-/// Why `klav` stops here: on Windows its files are not protected yet, so
-/// it runs only when a developer opts in.
-fn preview_refusal(windows: bool, opted_in: bool) -> Option<&'static str> {
-    (windows && !opted_in).then_some(
-        "this Windows build does not protect your files yet. Set KLAV_WINDOWS_PREVIEW=1 to try it with test data only",
-    )
-}
-
-/// Whether the preview variable is set to exactly `1`: no other value
-/// (`0`, `true`, ` 1`, empty) opts in.
-fn opted_in(value: Option<&std::ffi::OsStr>) -> bool {
-    value.is_some_and(|v| v == "1")
-}
-
 fn main() -> ExitCode {
     // First, before any thread: the proxy hardens its memory before its
     // runtime starts (ADR 0044 §3.1).
@@ -125,11 +108,6 @@ fn main() -> ExitCode {
         return klav_proxy::cli::main(build::version());
     }
     let cli = Cli::parse();
-    let opt_in = opted_in(std::env::var_os(PREVIEW_ENV).as_deref());
-    if let Some(why) = preview_refusal(cfg!(windows), opt_in) {
-        eprintln!("klav: {why}");
-        return ExitCode::FAILURE;
-    }
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -148,33 +126,5 @@ fn main() -> ExitCode {
             }
             ExitCode::from(e.exit_code())
         }
-    }
-}
-
-#[cfg(test)]
-mod preview_tests {
-    use std::ffi::OsStr;
-
-    use super::*;
-
-    #[test]
-    fn only_exactly_one_opts_in() {
-        assert!(opted_in(Some(OsStr::new("1"))));
-        for other in ["0", "true", " 1", "1 ", "01", ""] {
-            assert!(!opted_in(Some(OsStr::new(other))), "{other:?}");
-        }
-        assert!(!opted_in(None));
-    }
-
-    #[test]
-    fn windows_refuses_without_the_opt_in() {
-        let why = preview_refusal(true, false).expect("refused");
-        assert!(why.contains("test data only"), "{why}");
-    }
-
-    #[test]
-    fn it_runs_with_the_opt_in_and_on_other_systems() {
-        assert!(preview_refusal(true, true).is_none());
-        assert!(preview_refusal(false, false).is_none());
     }
 }
