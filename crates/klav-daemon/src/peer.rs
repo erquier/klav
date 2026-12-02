@@ -18,14 +18,18 @@
 //!   that pid (the pid wasn't reused while `/proc` was read). On a kernel
 //!   without `SO_PEERPIDFD` (before 6.5) there is no identity at all.
 
+#[cfg(unix)]
 use std::os::fd::{AsFd, BorrowedFd};
 
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(unix)]
 mod procfs;
-#[cfg(test)]
+// Unix-only (R14): they drive Unix sockets, `/proc` and forked peers. The
+// Windows peer is only the user (ADR 0054, R6): its window is the connection's.
+#[cfg(all(test, unix))]
 mod tests;
 
 /// When a process started, as this machine's kernel reports it: on macOS
@@ -125,6 +129,7 @@ impl Identity {
 
 /// Where [`identify_with`] can be paused, for tests that change the peer
 /// between two reads (as a program that stops `klavd` could).
+#[cfg(unix)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Step {
     /// After the first read of the process's identity (macOS: the unique
@@ -139,10 +144,12 @@ pub(crate) enum Step {
 
 /// Who is at the other end of `socket`, a connection accepted on
 /// `klavd`'s listening socket.
+#[cfg(unix)]
 pub fn identify(socket: impl AsFd) -> Identity {
     identify_with(socket.as_fd(), &mut |_| {})
 }
 
+#[cfg(unix)]
 pub(crate) fn identify_with(socket: BorrowedFd<'_>, pause: &mut dyn FnMut(Step)) -> Identity {
     #[cfg(target_os = "macos")]
     return macos::identify(socket, pause);
@@ -161,6 +168,7 @@ pub(crate) fn identify_with(socket: BorrowedFd<'_>, pause: &mut dyn FnMut(Step))
 /// Linux (the major and minor numbers). `None` when it can't be named, or
 /// when the name has anything but ASCII letters, digits, `/`, `.`, `_` and
 /// `-`: the prompt then says "a terminal" (the ADR's own choice 2).
+#[cfg(unix)]
 pub fn terminal_name(device: u64) -> Option<String> {
     #[cfg(target_os = "macos")]
     let name = u32::try_from(device)
@@ -179,6 +187,7 @@ pub fn terminal_name(device: u64) -> Option<String> {
 /// master password, so the person can compare it with the name `klavd`
 /// gives (ADR 0041 §2.4, layer 3). Not `ttyname`, which names the terminal
 /// on one descriptor, and that differs when it is redirected.
+#[cfg(unix)]
 pub fn own_terminal() -> Option<u64> {
     #[cfg(target_os = "macos")]
     {
@@ -195,6 +204,7 @@ pub fn own_terminal() -> Option<u64> {
 }
 
 /// Whether `name` may go into a system dialog as a terminal's name.
+#[cfg(unix)]
 fn plain_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 32
@@ -207,6 +217,7 @@ fn plain_name(name: &str) -> bool {
 /// `/proc/<pid>/stat`, the kernel's `new_encode_dev`) is `device`: the
 /// pseudo-terminals (`pts/N`, major 136), the virtual consoles (`ttyN`)
 /// and the serial ports (`ttySN`, major 4). Anything else has no name here.
+#[cfg(unix)]
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(crate) fn linux_terminal_name(device: u64) -> Option<String> {
     let device = u32::try_from(device).ok()?;
@@ -223,6 +234,7 @@ pub(crate) fn linux_terminal_name(device: u64) -> Option<String> {
 /// The identity when `SO_PEERPIDFD` fails with `errno`: a kernel that
 /// doesn't know the option (`ENOPROTOOPT`) gives no window at all; any
 /// other failure (the process left) gives an unknown peer.
+#[cfg(unix)]
 #[cfg_attr(not(any(test, target_os = "linux")), allow(dead_code))]
 pub(crate) fn without_pidfd(errno: nix::errno::Errno) -> Identity {
     if errno == nix::errno::Errno::ENOPROTOOPT {
@@ -230,4 +242,17 @@ pub(crate) fn without_pidfd(errno: nix::errno::Errno) -> Identity {
     } else {
         Identity::Unknown
     }
+}
+
+/// Windows has no peer description beyond the user (ADR 0054, R6): the
+/// presence window is the connection's.
+#[cfg(windows)]
+pub fn terminal_name(_device: u64) -> Option<String> {
+    None
+}
+
+/// No controlling terminal to name on Windows (ADR 0054).
+#[cfg(windows)]
+pub fn own_terminal() -> Option<u64> {
+    None
 }

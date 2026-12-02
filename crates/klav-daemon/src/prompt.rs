@@ -82,10 +82,16 @@ impl Source {
     pub(crate) fn of_executable(peer: &Path, klavd_dir: Option<&Path>) -> Option<Source> {
         let name = peer.file_name()?.to_str()?;
         let dir = peer.parent()?;
+        // Windows names programs `klav.exe`, `KLAV-Native-Host.EXE`: compare
+        // without the suffix and without caring about case (ADR 0054).
+        #[cfg(windows)]
+        let stem = program_stem(name);
+        #[cfg(windows)]
+        let name = stem.as_str();
         match name {
             // The host this klavd ships with: next to it, or in the Mac
             // app's helpers.
-            "klav-native-host" if klavd_dir == Some(dir) || in_app(dir, "Helpers") => {
+            "klav-native-host" if same_dir(dir, klavd_dir) || in_app(dir, "Helpers") => {
                 Some(Source::Browser)
             }
             "klav" => Some(Source::Terminal),
@@ -119,8 +125,41 @@ impl Source {
     }
 }
 
-/// Whether `dir` is `<something>.app/Contents/<last>`.
+/// Whether `dir` is where `klavd` lives. Unix: the same path, both already
+/// resolved.
+#[cfg(unix)]
+fn same_dir(dir: &Path, klavd_dir: Option<&Path>) -> bool {
+    klavd_dir == Some(dir)
+}
+
+/// Whether `dir` is where `klavd` lives. Windows: `klavd_dir` comes from
+/// `canonicalize` (with a `\\?\` prefix) and the peer's path from the kernel,
+/// in any case, so both lose the prefix, the final separator and the case
+/// before they are compared.
+#[cfg(windows)]
+fn same_dir(dir: &Path, klavd_dir: Option<&Path>) -> bool {
+    let plain = |path: &Path| {
+        let text = path.to_string_lossy().to_lowercase().replace('/', "\\");
+        let text = text.strip_prefix(r"\\?\").unwrap_or(&text);
+        text.trim_end_matches('\\').to_owned()
+    };
+    klavd_dir.is_some_and(|klavd| plain(dir) == plain(klavd))
+}
+
+/// The program's name without `.exe`, in lower case (Windows).
+#[cfg(windows)]
+fn program_stem(name: &str) -> String {
+    let lower = name.to_lowercase();
+    lower.strip_suffix(".exe").unwrap_or(&lower).to_owned()
+}
+
+/// Whether `dir` is `<something>.app/Contents/<last>`. Never on Windows: the
+/// Mac app's bundle does not exist there, and a folder that spells one would
+/// otherwise make any program the browser's host (P7).
 fn in_app(dir: &Path, last: &str) -> bool {
+    if cfg!(windows) {
+        return false;
+    }
     let mut parts = dir.components().rev().map(|c| c.as_os_str().to_str());
     parts.next() == Some(Some(last))
         && parts.next() == Some(Some("Contents"))
@@ -3548,6 +3587,9 @@ mod tests {
         );
     }
 
+    // Unix paths and macOS bundles (R14); `the_source_comes_from_a_windows_path`
+    // is its twin.
+    #[cfg(unix)]
     #[test]
     fn the_source_comes_from_the_executable_path() {
         let cargo = PathBuf::from("/Users/ana/.cargo/bin");
@@ -3629,6 +3671,62 @@ mod tests {
         assert_eq!(
             Source::of_executable(Path::new("/Users/ana/.cargo/bin/klav-native-host"), None),
             None
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_source_comes_from_a_windows_path() {
+        let klavd = PathBuf::from(r"C:\Users\Ana\.cargo\bin");
+        let of = |peer: &str| Source::of_executable(Path::new(peer), Some(&klavd));
+        // The command line: `.exe` and any case, wherever it lives.
+        assert_eq!(of(r"C:\x\KLAV.EXE"), Some(Source::Terminal));
+        assert_eq!(
+            of(r"C:\Users\Ana\.cargo\bin\klav.exe"),
+            Some(Source::Terminal)
+        );
+        // The host next to klavd, with the prefix and a final separator on
+        // one side and another case on the other.
+        let verbatim = PathBuf::from(r"\\?\c:\users\ana\.cargo\bin\");
+        assert_eq!(
+            Source::of_executable(
+                Path::new(r"C:\Users\Ana\.cargo\bin\klav-native-host.exe"),
+                Some(&verbatim)
+            ),
+            Some(Source::Browser)
+        );
+        assert_eq!(
+            Source::of_executable(
+                Path::new(r"\\?\C:\USERS\ANA\.cargo\bin\KLAV-Native-Host.EXE"),
+                Some(&klavd)
+            ),
+            Some(Source::Browser)
+        );
+        // A host somewhere else, or any other program, is not claimed (P7).
+        assert_eq!(of(r"C:\Users\Ana\Downloads\klav-native-host.exe"), None);
+        assert_eq!(
+            of(r"C:\x\Foo.app\Contents\Helpers\klav-native-host.exe"),
+            None
+        );
+        assert_eq!(of(r"C:\Users\Ana\.cargo\bin\evil.exe"), None);
+        assert_eq!(of(r"C:\Users\Ana\.cargo\bin\klavd.exe"), None);
+        assert_eq!(of(r"C:\Users\Ana\.cargo\bin\klav-native-host-x.exe"), None);
+        assert_eq!(
+            of(r"C:\Users\Ana\.cargo\bin\klav-native-host.exe.txt"),
+            None
+        );
+        // klavd's own directory unknown: no host counts.
+        assert_eq!(
+            Source::of_executable(
+                Path::new(r"C:\Users\Ana\.cargo\bin\klav-native-host.exe"),
+                None
+            ),
+            None
+        );
+        // The Mac app's name means nothing here.
+        assert_eq!(
+            of(r"C:\x\Foo.app\Contents\MacOS\Klav"),
+            Some(Source::Terminal)
         );
     }
 
