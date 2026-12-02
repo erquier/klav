@@ -64,16 +64,56 @@ fn wait_exit(child: &mut Child) -> std::process::ExitStatus {
     child.wait().expect("io")
 }
 
-// Unix-only (R14): the host starts `klavd` on demand, and `spawn_daemon`
-// refuses to on Windows ("klavd is not available on Windows yet"): starting
-// it detached is a decision of the milestone that brings the browsers and
-// the native host to Windows (ADR 0054, "Not verified"). The other two tests
-// of this file run on Windows.
-#[cfg(unix)]
+/// Connects to the `klavd` of `home_dir` from this test.
+async fn connect_klavd(home_dir: &Path) -> Option<klav_daemon::client::DaemonClient> {
+    // The test binary has no `klavd.exe` next to it: say which one serves
+    // (R13). The host, a sibling of `klavd.exe`, needs no such help.
+    #[cfg(windows)]
+    klav_daemon::client::set_expected_server(env!("CARGO_BIN_EXE_klavd").into());
+    klav_daemon::client::DaemonClient::connect(&Home::at(home_dir)).await
+}
+
+/// Stops the `klavd` the host started, also when the test fails: started
+/// detached, it would outlive the test.
+struct StopKlavd<'a>(&'a Path);
+
+impl Drop for StopKlavd<'_> {
+    fn drop(&mut self) {
+        let Ok(rt) = tokio::runtime::Runtime::new() else {
+            return;
+        };
+        rt.block_on(async {
+            if let Some(mut client) = connect_klavd(self.0).await {
+                let _: Result<(Value, _), _> =
+                    client.call(klav_daemon::protocol::Request::Shutdown).await;
+            }
+        });
+    }
+}
+
+/// `klavd`'s startup errors, for the failure messages.
+fn klavd_log(home_dir: &Path) -> String {
+    std::fs::read_to_string(home_dir.join("klavd.log")).unwrap_or_default()
+}
+
+/// Reads `out` to its end on another thread: `true` if it ended within 10 s.
+fn closes_soon(mut out: ChildStdout) -> bool {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut rest = Vec::new();
+        let _ = tx.send(out.read_to_end(&mut rest).is_ok());
+    });
+    rx.recv_timeout(Duration::from_secs(10)).unwrap_or(false)
+}
+
+// On Windows this is the automatic check of `spawn_daemon` (ADR 0054): the
+// host is a sibling of `klavd.exe` in `target`, as `klav.exe` is, and starts
+// it detached.
 #[test]
 fn the_host_bridges_the_extension_to_klavd() {
     let dir = tempfile::tempdir().unwrap();
     let home_dir = dir.path().join("h");
+    let _stop = StopKlavd(&home_dir);
     let origin = format!("chrome-extension://{DEV_CHROMIUM_ID}/");
     // The development build, allowed as `install-host --dev` does.
     let mut child = host_allowing(&home_dir, &[&origin], &[&origin]);
@@ -87,8 +127,15 @@ fn the_host_bridges_the_extension_to_klavd() {
     );
     let status = receive(&mut stdout);
     assert_eq!(status["id"], 1);
-    assert_eq!(status["ok"]["protocol"], 1);
+    assert_eq!(
+        status["ok"]["protocol"],
+        1,
+        "{status}; klavd.log: {}",
+        klavd_log(&home_dir)
+    );
     assert_eq!(status["ok"]["logged_in"], false);
+    // On Windows the "path" is the pipe's name: opening it would connect.
+    #[cfg(unix)]
     assert!(Home::at(&home_dir).socket_path().exists());
 
     // Operations the extension may not use are refused by the host.
@@ -129,6 +176,9 @@ fn the_host_bridges_the_extension_to_klavd() {
     // The browser closes the port: the host exits, klavd keeps running.
     drop(stdin);
     assert!(wait_exit(&mut child).success());
+    // And klavd did not take the host's pipes with it: the browser sees the
+    // port close when the host exits, not when klavd does.
+    assert!(closes_soon(stdout), "klavd holds the host's stdout open");
     let mut again = host_allowing(&home_dir, &[&origin], &[&origin]);
     let mut stdin = again.stdin.take().unwrap();
     let mut stdout = again.stdout.take().unwrap();
@@ -146,14 +196,13 @@ fn the_host_bridges_the_extension_to_klavd() {
     drop(stdin);
     wait_exit(&mut again);
 
-    // Stop klavd through its own socket (the host cannot).
+    // Still running, and this test can stop it through its own socket (the
+    // host cannot): `_stop` does.
     let rt = tokio::runtime::Runtime::new().unwrap();
-    rt.block_on(async {
-        let mut client = klav_daemon::client::DaemonClient::connect(&Home::at(&home_dir))
-            .await
-            .expect("klavd running");
-        let _: Result<(Value, _), _> = client.call(klav_daemon::protocol::Request::Shutdown).await;
-    });
+    assert!(
+        rt.block_on(connect_klavd(&home_dir)).is_some(),
+        "klavd running"
+    );
 }
 
 /// An extension the host does not allow gets one answer, the command that

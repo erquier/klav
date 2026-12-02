@@ -6,6 +6,7 @@ pub mod console;
 pub mod files;
 pub mod peer;
 pub mod pipe;
+pub mod process;
 pub mod procpath;
 pub mod protect;
 pub mod security;

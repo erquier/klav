@@ -75,6 +75,15 @@ pub(crate) fn expected_server() -> std::io::Result<PathBuf> {
     if let Some(path) = EXPECTED_SERVER.get() {
         return Ok(path.clone());
     }
+    sibling_klavd()
+}
+
+/// `klavd.exe` in this program's folder, as [`std::env::current_exe`] names
+/// it (not canonicalized): the only program [`spawn_daemon`] starts, and the
+/// image [`expected_server`] accepts by default, so the server `klav` starts
+/// is the server it then talks to.
+#[cfg(windows)]
+fn sibling_klavd() -> std::io::Result<PathBuf> {
     let exe = std::env::current_exe()?;
     exe.parent()
         .map(|dir| dir.join("klavd.exe"))
@@ -220,28 +229,20 @@ impl DaemonClient {
 
 /// Starts `klavd` in the background for `home` and connects to it.
 ///
-/// Looks for `klavd` next to the running executable (after resolving
-/// symlinks), then in `PATH`. It
-/// runs in its own process group (Ctrl-C in a terminal, or the browser
-/// closing the native messaging host, does not stop it) and writes its
-/// startup errors to `$KLAV_HOME/klavd.log`.
+/// Unix: looks for `klavd` next to the running executable (after resolving
+/// symlinks), then in `PATH`, and starts it in its own process group (Ctrl-C
+/// in a terminal, or the browser closing the native messaging host, does not
+/// stop it).
+///
+/// Windows: starts only `klavd.exe` next to the running executable, never
+/// one found in `PATH`, with no console, in its own process group and, when
+/// the caller's job allows it, outside that job, so closing the terminal
+/// window does not end it (ADR 0054).
+///
+/// Either way it writes its startup errors to `$KLAV_HOME/klavd.log`,
+/// created owner-only.
 pub async fn spawn_daemon(home: &Home, idle_lock: Duration) -> Result<DaemonClient, String> {
-    if cfg!(windows) {
-        return Err("klavd is not available on Windows yet".into());
-    }
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    // Through a symlink (`/usr/local/bin/klav` → `Klav.app/Contents/
-    // Helpers/klav`, ADR 0027 §4), the sibling is the one in the bundle.
-    // There `Helpers/klavd` is itself a link to `klavd.app/Contents/MacOS/
-    // klavd`, the bundle that makes the Touch ID dialog say Klav (ADR 0027,
-    // note of 2026-11-05); started through the link, it still does.
-    let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
-    let sibling = exe.with_file_name(format!("klavd{}", std::env::consts::EXE_SUFFIX));
-    let program = if sibling.exists() {
-        sibling
-    } else {
-        PathBuf::from("klavd")
-    };
+    let program = daemon_program()?;
     home.ensure().map_err(|e| e.to_string())?;
     let log_path = home.file("klavd.log");
     let log = klav_client::home::create_private(&log_path).map_err(|e| e.to_string())?;
@@ -253,18 +254,8 @@ pub async fn spawn_daemon(home: &Home, idle_lock: Duration) -> Result<DaemonClie
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::from(log));
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        // Its own process group: signals to the caller's group miss it.
-        command.process_group(0);
-    }
-    let mut child = command.spawn().map_err(|e| {
-        format!(
-            "cannot start {}: {e} (install klavd next to klav or in PATH)",
-            program.display()
-        )
-    })?;
+    let mut child = start(&mut command)
+        .map_err(|e| format!("cannot start {}: {e} ({INSTALL_HINT})", program.display()))?;
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while std::time::Instant::now() < deadline {
         if let Some(client) = DaemonClient::connect(home).await {
@@ -277,6 +268,71 @@ pub async fn spawn_daemon(home: &Home, idle_lock: Duration) -> Result<DaemonClie
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     Err("klavd did not start in time".into())
+}
+
+#[cfg(unix)]
+const INSTALL_HINT: &str = "install klavd next to klav or in PATH";
+#[cfg(not(unix))]
+const INSTALL_HINT: &str = "install klavd.exe next to klav.exe";
+
+/// The `klavd` that [`spawn_daemon`] starts.
+#[cfg(unix)]
+fn daemon_program() -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    // Through a symlink (`/usr/local/bin/klav` → `Klav.app/Contents/
+    // Helpers/klav`, ADR 0027 §4), the sibling is the one in the bundle.
+    // There `Helpers/klavd` is itself a link to `klavd.app/Contents/MacOS/
+    // klavd`, the bundle that makes the Touch ID dialog say Klav (ADR 0027,
+    // note of 2026-11-05); started through the link, it still does.
+    let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
+    let sibling = exe.with_file_name("klavd");
+    Ok(if sibling.exists() {
+        sibling
+    } else {
+        PathBuf::from("klavd")
+    })
+}
+
+/// The `klavd` that [`spawn_daemon`] starts: only the sibling, so the program
+/// started is the image the client then accepts (R7, R13). An installer that
+/// moves `klavd.exe` elsewhere starts it itself.
+#[cfg(windows)]
+fn daemon_program() -> Result<PathBuf, String> {
+    let program = sibling_klavd().map_err(|e| e.to_string())?;
+    if program.is_file() {
+        Ok(program)
+    } else {
+        Err(format!(
+            "cannot start klavd: {} is missing ({INSTALL_HINT})",
+            program.display()
+        ))
+    }
+}
+
+/// Neither Unix sockets nor named pipes: no `klavd` here.
+#[cfg(not(any(unix, windows)))]
+fn daemon_program() -> Result<PathBuf, String> {
+    Err("klavd is not available on this system".into())
+}
+
+#[cfg(unix)]
+fn start(command: &mut std::process::Command) -> std::io::Result<std::process::Child> {
+    use std::os::unix::process::CommandExt;
+    // Its own process group: signals to the caller's group miss it.
+    command.process_group(0);
+    command.spawn()
+}
+
+/// No console, its own process group, and out of the caller's job when the
+/// job allows it (`klav_touchid::windows::process`).
+#[cfg(windows)]
+fn start(command: &mut std::process::Command) -> std::io::Result<std::process::Child> {
+    klav_touchid::windows::process::spawn_detached(command)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn start(command: &mut std::process::Command) -> std::io::Result<std::process::Child> {
+    command.spawn()
 }
 
 fn internal(e: impl std::fmt::Display) -> ErrorBody {
