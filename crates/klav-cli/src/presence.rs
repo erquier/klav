@@ -32,9 +32,10 @@
 //!   `commands/proxy.rs`) still print as they came, with the gate on too
 //!   (the ADR's own choice 41 lists them).
 
-#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
-
-use std::io::{Read, Write};
+use std::io::Read;
+// The terminal question writes to `/dev/tty`; Windows asks on the console.
+#[cfg(unix)]
+use std::io::Write;
 
 use klav_client::ops::SecretText;
 use klav_daemon::client::{self, DaemonClient};
