@@ -83,6 +83,12 @@ Two rows differ from the first version of the spec because of what the measureme
 
 `crates/klav-daemon/src/server.rs` (about 6.8 thousand lines) is split first with a seam, `server/platform/{unix,windows}.rs`, that holds how the daemon listens, who may connect, who connected and which clocks tell a sleep. The first step moves the Unix code unchanged and is checked by the Linux CI before the Windows half is written, so upstream behaviour does not change.
 
+### 5. How `klav` starts `klavd`
+
+Decided by Ernesto on 2026-12-02, in milestone 2 (it was left for the browsers' milestone before). `spawn_daemon` starts only the `klavd.exe` in the same folder as the running program, never one found in `PATH`: it is the image the client then accepts (R7, R13). The creation flags are `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB`; when the caller's job does not allow breaking away the call fails with access denied, and it is retried without `CREATE_BREAKAWAY_FROM_JOB`. stdin and stdout are null, and stderr is `klavd.log`, created owner-only. The flags are safe Rust (`CommandExt::creation_flags`); the helper that also makes the caller's standard handles non-inheritable, so `klavd` keeps none of the caller's pipes open, is `klav-touchid` `windows::process::spawn_detached`. R4 does not apply: the process that creates the child (and std's handles for it) is `klav`, not the restricted `klavd`.
+
+Two gaps of the terminal were decided to stay for this milestone and are documented in `docs/windows-port.md`: the questions that still read through `rpassword` (`klav unlock`, `new_password`, `-s`) do not check for a console window (R11), and Ctrl+Break during a question leaves the console without echo.
+
 ## What this does not cover
 
 - An administrator or SYSTEM can get past P2 and P6.
@@ -117,7 +123,8 @@ Everything else is new code behind `#[cfg(windows)]`, or Windows branches of `cf
 
 - Elevated runs (R1).
 - WER with reporting on (R5), and the suspension clock on modern standby (R9).
-- P6 from outside the tests: `taskkill /F` is tested, but Task Manager "End task", `Stop-Process` and `Get-Process` are the manual tests M4 and M5; the WER dump is M9 (on a machine with WER on); an administrator or SYSTEM was not tried (CI may run elevated, which no measurement covered).
+- P6 from outside the tests: `taskkill /F` is tested, but Task Manager "End task", `Stop-Process` and `Get-Process` are the manual tests M4 and M5; the WER dump is M9 (on a machine with WER on). CI runs as an elevated administrator with `SeDebugPrivilege`, so the P6 tests drop that privilege first; an administrator who keeps it gets past P6, as stated above.
+- That `klavd` outlives the closing of each terminal's window (section 5): CI only checks that another program starts it detached; the window is the manual test M10. A terminal whose job refuses breaking away and ends with its window would end `klavd` too.
 - Whether a real terminal ever returns a null `GetConsoleWindow()` (R11); if one does, the prompt gets a read timeout instead.
 - A Windows version that requires reading before identifying the client (R6). On such a version every client would be refused, which fails closed; the fix is to move the admission after the first line.
 - Edge, Brave and Firefox, and everything outside the terminal and the daemon: later milestones.

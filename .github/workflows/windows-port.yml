@@ -82,5 +82,7 @@ jobs:
         run: cargo test -p klav-cli --bins --no-fail-fast
       - name: Test klavd on Windows
         run: cargo test -p klav-daemon --test pipe --no-fail-fast
+      # native_host.rs is the check of the detached start of klavd
+      # (spawn_daemon): klav-native-host.exe starts the klavd.exe next to it.
       - name: Test the integration tests of klavd, the client and the SDK
         run: cargo test -p klav-daemon -p klav-client -p klav-sdk --tests --no-fail-fast
