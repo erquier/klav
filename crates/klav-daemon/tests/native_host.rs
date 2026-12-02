@@ -277,6 +277,8 @@ fn unknown_extensions_only_get_the_command() {
 fn firefox_and_extra_ids_are_allowed_when_listed() {
     let dir = tempfile::tempdir().unwrap();
     let home_dir = dir.path().join("h");
+    // The host starts klavd here too: stop it when the test ends.
+    let _stop = StopKlavd(&home_dir);
     let store = "abcdefghijklmnopabcdefghijklmnop";
     let mut child = Command::new(env!("CARGO_BIN_EXE_klav-native-host"))
         .arg("--home")
