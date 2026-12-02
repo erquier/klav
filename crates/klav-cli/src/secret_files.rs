@@ -157,6 +157,47 @@ pub(crate) fn human(duration: std::time::Duration) -> String {
 mod tests {
     use super::*;
 
+    /// P5: a file `inject` or `run` wrote is born private (owner-only on
+    /// Windows, 0600 on Unix) and goes when the command ends, by
+    /// `remove_all` or by dropping the `Cleanup`. On Windows, closing the
+    /// console and Ctrl+C reach `Signals::recv` (`Stop::Hangup`,
+    /// `Stop::Interrupt`), whose callers end through this; M8 checks it by
+    /// hand.
+    #[test]
+    fn injected_files_are_private_and_removed_when_the_command_ends() {
+        let dir = tempfile::Builder::new()
+            .prefix("klav ñandú ")
+            .tempdir()
+            .expect("tempdir");
+        let first = dir.path().join("secret ñ.env");
+        let second = dir.path().join("other.key");
+        write_new_private(&first, b"MARKER-first", false).expect("first");
+        write_new_private(&second, b"MARKER-second", false).expect("second");
+        for path in [&first, &second] {
+            #[cfg(windows)]
+            klav_touchid::windows::files::check_owner_only(path).expect("owner-only");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = std::fs::metadata(path).expect("meta").permissions().mode();
+                assert_eq!(mode & 0o777, 0o600);
+            }
+        }
+
+        let mut cleanup = Cleanup::default();
+        cleanup.add(first.clone());
+        // Already gone by the time the command ends: no warning, no error.
+        cleanup.add(dir.path().join("never written"));
+        cleanup.remove_all();
+        assert!(!first.exists());
+
+        {
+            let mut cleanup = Cleanup::default();
+            cleanup.add(second.clone());
+        }
+        assert!(!second.exists(), "dropping the cleanup removes it too");
+    }
+
     /// Which writer errors are wrong usage (exit 2), with the `--force`
     /// hint where the path was taken, and which are not (exit 1).
     #[test]
