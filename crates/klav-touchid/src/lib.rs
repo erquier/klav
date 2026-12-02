@@ -418,8 +418,13 @@ pub fn preferred_language() -> Option<String> {
 const PATH_CAP: usize = 4096;
 
 /// The executable of process `pid` as the kernel knows it (symbolic links
-/// resolved). `None` without the shim, or when the process is gone.
+/// resolved). `None` without the shim (on Windows, without access to the
+/// process), or when the process is gone.
 pub fn process_path(pid: i32) -> Option<std::path::PathBuf> {
+    // Windows: `QueryFullProcessImageNameW`, no shim (ADR 0054). A negative
+    // pid names nothing.
+    #[cfg(windows)]
+    return windows::procpath::process_path(u32::try_from(pid).ok()?);
     #[cfg(klav_se_shim)]
     {
         use std::os::unix::ffi::OsStrExt;
@@ -432,7 +437,7 @@ pub fn process_path(pid: i32) -> Option<std::path::PathBuf> {
         let path = out.get(..len).filter(|p| !p.is_empty())?;
         Some(std::ffi::OsStr::from_bytes(path).into())
     }
-    #[cfg(not(klav_se_shim))]
+    #[cfg(not(any(klav_se_shim, windows)))]
     {
         let _ = pid;
         None
