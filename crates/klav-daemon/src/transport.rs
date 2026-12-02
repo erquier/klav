@@ -31,9 +31,9 @@ mod imp {
     /// One end of the pipe: the accepted one in `klavd`, the connected one
     /// in a client.
     pub(crate) enum Stream {
-        // Built by the server's Windows platform code (the client-only build
-        // never accepts a connection).
-        #[allow(dead_code)]
+        // Built by the server's Windows platform code: the client-only build
+        // (no `server` feature) never accepts a connection.
+        #[cfg_attr(not(feature = "server"), allow(dead_code))]
         Server(NamedPipeServer),
         Client(NamedPipeClient),
     }

@@ -5530,8 +5530,9 @@ mod tests {
         use std::collections::BTreeSet;
         // Every variant of `Request`, from its source: four spaces and a
         // capital letter (fields have eight, docs and attributes start
-        // otherwise).
-        let protocol = include_str!("protocol.rs");
+        // otherwise). A Windows checkout may hold the sources with CRLF, and
+        // the splits below look for LF.
+        let protocol = include_str!("protocol.rs").replace("\r\n", "\n");
         let enum_body = protocol
             .split("pub enum Request {")
             .nth(1)
@@ -5558,7 +5559,7 @@ mod tests {
 
         // The arms of `counts_as_use`: what each one answers follows its
         // `=>`, and its patterns come before it.
-        let source = include_str!("server.rs");
+        let source = include_str!("server.rs").replace("\r\n", "\n");
         let body = source
             .split("fn counts_as_use(")
             .nth(1)
@@ -5588,7 +5589,7 @@ mod tests {
         );
 
         // The docs' three lists.
-        let docs = include_str!("../../../docs/klavd.md");
+        let docs = include_str!("../../../docs/klavd.md").replace("\r\n", "\n");
         let list = |label: &str| -> BTreeSet<String> {
             let line = docs
                 .lines()
@@ -6552,8 +6553,14 @@ fn resign_warnings(resigned: &klav_client::issuers::IssuerResign) -> Vec<String>
     out
 }
 
-#[cfg(test)]
+// Unix-only for now (R14): `socket_tests` is about the Unix socket's file
+// (staging name, mode, inode); `gate_tests` connects through `UnixStream` and
+// waits for the socket's file. The Windows pipe is covered by
+// `tests/pipe.rs` and `klav-touchid`'s `windows::pipe`. Porting `gate_tests`
+// (a `transport::connect` helper and an "endpoint ready" probe) is the next
+// change; these gates stay for what is Unix by nature.
+#[cfg(all(test, unix))]
 mod gate_tests;
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod socket_tests;
