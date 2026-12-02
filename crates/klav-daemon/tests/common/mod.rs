@@ -60,6 +60,21 @@ fn server_dir() -> tempfile::TempDir {
     tempfile::tempdir().expect("tempdir")
 }
 
+/// The `database_url` for the SQLite file at `path`. On Windows
+/// `sqlite://C:\dir\file.db` makes the URL parser read `C` as a host and
+/// fail with an invalid port, so the drive stays in the path:
+/// `sqlite:///C:/dir/file.db` (the same form `klav-server`'s own tests use).
+/// On Unix it is the URL that was always written here. The config puts it in
+/// a TOML literal string (single quotes), so no backslash is an escape.
+fn sqlite_url(path: &Path) -> String {
+    let path = path.to_string_lossy();
+    if cfg!(windows) {
+        format!("sqlite:///{}", path.replace('\\', "/"))
+    } else {
+        format!("sqlite://{path}")
+    }
+}
+
 /// The address in a `klav-server listening` line of `log` (JSON format).
 fn listening_address(log: &str) -> Option<SocketAddr> {
     log.lines()
@@ -75,12 +90,12 @@ impl ServerProcess {
         let dir = server_dir();
         let config = format!(
             "listen = \"127.0.0.1:0\"\n\
-             database_url = \"sqlite://{db}\"\n\
-             data_dir = \"{data}\"\n\
+             database_url = '{db_url}'\n\
+             data_dir = '{data}'\n\
              [log]\nformat = \"json\"\nfilter = \"warn,klav_server=info\"\n\
              [sessions]\naccess_ttl_secs = {access_ttl_secs}\n\
              [rate_limit]\nauth_ip_burst = 10000\nauth_email_burst = 10000\nip_burst = 100000\naccount_burst = 100000\n",
-            db = dir.path().join("klav.db").display(),
+            db_url = sqlite_url(&dir.path().join("klav.db")),
             data = dir.path().join("data").display(),
         );
         std::fs::write(dir.path().join("server.toml"), config).expect("config");
@@ -150,13 +165,18 @@ impl ServerProcess {
         }
     }
 
-    /// Stops the server gracefully (SIGTERM).
+    /// Stops the server gracefully (SIGTERM). Windows has no SIGTERM: the
+    /// server is killed by its exact `Child` (the database is SQLite in a
+    /// temporary directory, so a kill loses nothing a test reads).
     pub fn stop(&mut self) {
         if let Some(mut child) = self.child.take() {
+            #[cfg(unix)]
             let _ = Command::new("kill")
                 .arg("-TERM")
                 .arg(child.id().to_string())
                 .status();
+            #[cfg(windows)]
+            let _ = child.kill();
             let deadline = Instant::now() + Duration::from_secs(10);
             while Instant::now() < deadline {
                 if child.try_wait().ok().flatten().is_some() {

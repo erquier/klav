@@ -1,6 +1,13 @@
 //! `klavd` over its socket, without a server: status, errors, access
 //! permissions, one instance per home, shutdown.
 
+// Unix-only (R14): it talks to the socket with `UnixStream` and checks the
+// socket's and the folder's modes (0600, 0700). On Windows the same
+// protections are tested by `tests/pipe.rs` (one instance per home, shutdown,
+// the pipe's owner-only access) and by `klav-touchid`'s `windows::pipe` and
+// `windows::files`.
+#![cfg(unix)]
+
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;

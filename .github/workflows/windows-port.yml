@@ -1,7 +1,11 @@
 name: windows-port
 
 # The fork's CI for the Windows port. Upstream's ci.yml needs its own
-# runners and compile cache, so it stays disabled here.
+# runners and compile cache, so it stays disabled here. The `windows` job
+# checks and lints the crates of milestones 1 and 2, runs their library
+# tests, and runs the integration tests of `klav-daemon`, `klav-client` and
+# `klav-sdk` (the ones that start `klavd` or `klav-server`). The list of tests
+# that only run on Unix is in docs/windows-port.md.
 on:
   push:
     branches: ["windows/**"]
@@ -66,8 +70,16 @@ jobs:
       - name: Check
         run: cargo check -p klav-core -p klav-proto -p klav-import -p klav-client -p klav-touchid -p klav-daemon -p klav-sdk -p klav-cli -p klav-server
       - name: Lint
-        run: cargo clippy -p klav-core -p klav-proto -p klav-import -p klav-client -p klav-touchid -p klav-daemon -p klav-sdk -p klav-cli -p klav-server --lib --bins -- -D warnings
+        run: cargo clippy -p klav-core -p klav-proto -p klav-import -p klav-cli -p klav-server --lib --bins -- -D warnings
+      - name: Lint with the tests
+        run: cargo clippy -p klav-client -p klav-touchid -p klav-daemon -p klav-sdk --all-targets -- -D warnings
       - name: Test the libraries
-        run: cargo test -p klav-core -p klav-proto -p klav-import -p klav-client -p klav-daemon -p klav-sdk -p klav-server --lib --no-fail-fast
+        run: cargo test -p klav-core -p klav-proto -p klav-import -p klav-client -p klav-touchid -p klav-daemon -p klav-sdk -p klav-server --lib --no-fail-fast
       - name: Test klav
         run: cargo test -p klav-cli --bins --no-fail-fast
+      - name: Build what the integration tests start
+        run: cargo build -p klav-server -p klav-daemon
+      - name: Test klavd on Windows
+        run: cargo test -p klav-daemon --test pipe --no-fail-fast
+      - name: Test the integration tests of klavd, the client and the SDK
+        run: cargo test -p klav-daemon -p klav-client -p klav-sdk --tests --no-fail-fast

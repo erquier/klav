@@ -48,6 +48,8 @@ async fn account(server: &ServerProcess, home: &Home) {
 
 struct Daemon {
     stop: Option<tokio::sync::oneshot::Sender<()>>,
+    // Read only by the Unix-only test of the replaced socket.
+    #[cfg_attr(not(unix), allow(dead_code))]
     task: tokio::task::JoinHandle<Result<(), String>>,
 }
 
@@ -67,6 +69,10 @@ async fn daemon(home: &Home) -> Daemon {
         sync_after: klav_daemon::SYNC_AFTER,
         build: None,
     };
+    // `klavd` serves in this very process: on Windows the client must expect
+    // this program as the server (R13).
+    #[cfg(windows)]
+    klav_daemon::client::set_expected_server(std::env::current_exe().expect("this program"));
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let task = tokio::spawn(serve(config, async {
         let _ = stopped.await;
@@ -390,6 +396,11 @@ async fn with_the_gate_on_values_follow_the_window_and_the_sealed_setting() {
     assert_eq!(presence_window(&c, None, None).await["window"], "5m");
 }
 
+// Unix-only (R14): it swaps the socket's file for another socket, which `klavd`
+// notices by the inode. A pipe has no file to swap; on Windows "still ours"
+// means the home and `klavd.lock` exist (R8), tested in `tests/pipe.rs`
+// (`klavd_stops_when_the_home_is_removed`).
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_socket_renamed_and_replaced_stops_klavd() {
     let dir = tempfile::tempdir().expect("tempdir");

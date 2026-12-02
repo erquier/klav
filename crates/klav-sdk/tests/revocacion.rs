@@ -37,7 +37,7 @@ where
 {
     server.stop();
     sqlx::any::install_default_drivers();
-    let url = format!("sqlite://{}", server.dir.path().join("klav.db").display());
+    let url = server.database_url();
     let pool = AnyPoolOptions::new()
         .max_connections(1)
         .connect(&url)
@@ -1162,6 +1162,10 @@ async fn a_key_change_whose_only_skip_is_a_deleted_project_is_done_and_gone() {
 /// An in-process `klavd` for `home`, Touch ID off; stops when the sender
 /// drops.
 async fn klavd(home: &Home) -> tokio::sync::oneshot::Sender<()> {
+    // `klavd` serves in this very process: on Windows the client must expect
+    // this program as the server (R13).
+    #[cfg(windows)]
+    klav_daemon::client::set_expected_server(std::env::current_exe().expect("this program"));
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let daemon = tokio::spawn(klav_daemon::serve(
         klav_daemon::Config {
@@ -1446,7 +1450,7 @@ async fn a_key_change_that_stops_after_the_grant_is_in_force_is_reported_not_a_f
 
     // Hold the server's database: the grant upload waits for it.
     sqlx::any::install_default_drivers();
-    let url = format!("sqlite://{}", server.dir.path().join("klav.db").display());
+    let url = server.database_url();
     let pool = AnyPoolOptions::new()
         .max_connections(1)
         .connect(&url)

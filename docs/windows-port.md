@@ -70,6 +70,13 @@ turns the signed manifests into CRLF and their signatures stop verifying.
 | `klav-cli` `commands::env::tests::scan_never_follows_links_or_takes_directories` | symlinks |
 | `klav-cli` `project::tests::files_cannot_leave_the_project_through_a_link` | symlinks |
 | `klav-cli` `commands::inject` tests | they exercise the named-pipe and file-cleanup paths, which are Unix-only for now |
+| `klav-daemon` `server::socket_tests` | the Unix socket's file: staging name, mode, inode. The pipe's equivalents are `tests/pipe.rs` and `klav-touchid` `windows::pipe` |
+| `klav-daemon` `peer::tests` | `/proc`, forked peers and Unix sockets. The Windows peer is only the user's SID (ADR 0054, R6) |
+| `klav-daemon` `tests/socket.rs` | `UnixStream` and the socket's and folder's modes. Twins: `tests/pipe.rs` (one instance per home, shutdown, owner-only pipe) and `klav-touchid` `windows::files` |
+| `klav-daemon` `tests/browser.rs` | the fake extension is a raw `UnixStream`. The same exchange runs on Windows in `server::gate_tests` (`Ext`, through `transport`) |
+| `klav-daemon` `tests/presence.rs` `a_socket_renamed_and_replaced_stops_klavd` | it swaps the socket's file for another socket. On Windows "still ours" is "the home and `klavd.lock` exist" (R8), tested in `tests/pipe.rs` |
+| `klav-daemon` `tests/borrar_cuenta.rs`, the `0600` assertion | a Unix mode. The file is created owner-only by `klav-client`, tested there |
+| `klav-daemon` `tests/native_host.rs` `the_host_bridges_the_extension_to_klavd` | the host starts `klavd` on demand and `spawn_daemon` does not on Windows yet (browsers and the native host are a later milestone) |
 | `klav-cli` integration tests | they need `klavd`, which does not serve on Windows yet |
 
 Some tests that do run on Windows skip their file-mode assertions there
@@ -77,12 +84,17 @@ Some tests that do run on Windows skip their file-mode assertions there
 
 ## Known gaps in the tests
 
-The integration tests of `klav-server`, `klav-client`, `klav-sdk`,
-`klav-daemon`, `klav-ffi` and `klav-cli` still write their SQLite URLs as
-`sqlite://<path>`, which Windows parses as a host and a port. The library
-tests use `db::sqlite_url` instead (`sqlite:///C:/dir/file.db` on Windows,
-the same URL as before on Unix). The integration tests are not part of
-milestone 1, because they start `klavd` or `klav-server`.
+The test servers of `klav-client` (shared with `klav-sdk` and `klav-proxy`)
+and `klav-daemon` (`tests/common/mod.rs`) write their config with TOML
+literal strings and a `sqlite:///C:/dir/file.db` URL on Windows, and the
+tests that open the database themselves ask the helper
+(`ServerProcess::database_url`). They run on Windows. The helpers of
+`klav-server`, `klav-ffi` and `klav-cli` still write `sqlite://<path>`, which
+Windows parses as a host and a port (and in double-quoted TOML `\` is an
+escape), so their integration tests do not run there yet. The library tests
+use `db::sqlite_url`. The test server cannot be stopped with `SIGTERM` on
+Windows: the helpers kill it by its `Child`. `ServerProcess::freeze`
+(`SIGSTOP`) is Unix only.
 
 `sqlite_url` is not verified with non-ASCII paths, for example a profile
 named `José`: no test checks it.
@@ -90,7 +102,10 @@ named `José`: no test checks it.
 ## What CI does not cover
 
 The Windows CI job (`.github/workflows/windows-port.yml`) checks and lints
-`klav-touchid`, but it does not run the `klav-touchid` tests. It compiles
+the crates of milestone 2, runs their library tests (`klav-touchid` included)
+and the integration tests of `klav-daemon`, `klav-client` and `klav-sdk`
+against a real `klav-server`. It does not run the integration tests of
+`klav-cli`, `klav-ffi`, `klav-server` and `klav-proxy`. It compiles
 `klav-forward` as a dependency of `klav-sdk`, but it does not run its tests.
 
 This fork's CI does not build macOS. Code gated on `unix` is compiled only

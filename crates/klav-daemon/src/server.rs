@@ -6553,14 +6553,16 @@ fn resign_warnings(resigned: &klav_client::issuers::IssuerResign) -> Vec<String>
     out
 }
 
-// Unix-only for now (R14): `socket_tests` is about the Unix socket's file
-// (staging name, mode, inode); `gate_tests` connects through `UnixStream` and
-// waits for the socket's file. The Windows pipe is covered by
-// `tests/pipe.rs` and `klav-touchid`'s `windows::pipe`. Porting `gate_tests`
-// (a `transport::connect` helper and an "endpoint ready" probe) is the next
-// change; these gates stay for what is Unix by nature.
-#[cfg(all(test, unix))]
+// `gate_tests` runs on both systems: it connects through `transport` and
+// waits for `endpoint_ready` (the socket's file, or the pipe's name).
+// `socket_tests` is Unix-only (R14): it is about the Unix socket's file
+// (staging name, mode, inode). The Windows pipe's equivalents are covered by
+// `tests/pipe.rs` and `klav-touchid`'s `windows::pipe`. `cfg(test)` stays its
+// own attribute: clippy's `allow-unwrap-in-tests` does not see through
+// `all(test, unix)`.
+#[cfg(test)]
 mod gate_tests;
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod socket_tests;

@@ -29,7 +29,8 @@ mod macos;
 mod procfs;
 // Unix-only (R14): they drive Unix sockets, `/proc` and forked peers. The
 // Windows peer is only the user (ADR 0054, R6): its window is the connection's.
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod tests;
 
 /// When a process started, as this machine's kernel reports it: on macOS

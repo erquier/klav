@@ -50,6 +50,10 @@ async fn daemon_syncing_after(
         sync_after,
         build: None,
     };
+    // `klavd` serves in this very process: on Windows the client must expect
+    // this program as the server (R13).
+    #[cfg(windows)]
+    klav_daemon::client::set_expected_server(std::env::current_exe().expect("this program"));
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let daemon = tokio::spawn(serve(config, async {
         let _ = stopped.await;

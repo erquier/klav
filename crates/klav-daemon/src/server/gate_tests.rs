@@ -193,6 +193,37 @@ impl Biometric for Shared {
 
 // ------------------------------------------------------------ set-up
 
+/// Whether `klavd` listens for `home`. Unix: the socket's file exists. Windows:
+/// the pipe's name is in the list of `\\.\pipe\`. Connecting to find
+/// out would be a connection `klavd` takes a test key for, so the list is
+/// read instead (the pipe exists from the moment `klavd` binds it).
+#[cfg(unix)]
+fn endpoint_ready(home: &Home) -> bool {
+    std::fs::symlink_metadata(home.socket_path()).is_ok()
+}
+
+#[cfg(windows)]
+fn endpoint_ready(home: &Home) -> bool {
+    let Ok(name) = home.pipe_name() else {
+        return false;
+    };
+    let Some(wanted) = name.strip_prefix(r"\\.\pipe\") else {
+        return false;
+    };
+    std::fs::read_dir(r"\\.\pipe\").is_ok_and(|mut list| {
+        list.any(|entry| {
+            entry.is_ok_and(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(wanted))
+        })
+    })
+}
+
+/// These tests serve and connect in one process, so the server a client must
+/// find is this test program, not a `klavd.exe` beside it (R13).
+fn expect_this_process() {
+    #[cfg(windows)]
+    crate::client::set_expected_server(std::env::current_exe().expect("this program's path"));
+}
+
 /// An account with one login, «GitHub», at `home`.
 async fn account(server: &ServerProcess, home: &Home, email: &str, password: &str) {
     let (mut unlocked, _kit) = signup(
@@ -286,7 +317,8 @@ async fn daemon_seams(
         seams,
     ));
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
-    while std::fs::symlink_metadata(home.socket_path()).is_err() {
+    expect_this_process();
+    while !endpoint_ready(home) {
         assert!(!task.is_finished(), "klavd stopped before it listened");
         assert!(
             tokio::time::Instant::now() < deadline,
@@ -2336,8 +2368,8 @@ async fn a_generated_value_whose_entry_goes_while_it_asks_hands_out_nothing() {
 /// Events and the answers to its own requests share the line: an event
 /// read while it waits for an answer is kept for [`Ext::event`].
 struct Ext {
-    reader: tokio::io::BufReader<tokio::net::unix::OwnedReadHalf>,
-    writer: tokio::net::unix::OwnedWriteHalf,
+    reader: tokio::io::BufReader<crate::transport::ReadHalf>,
+    writer: crate::transport::WriteHalf,
     next: u64,
     events: std::collections::VecDeque<Value>,
 }
@@ -2345,10 +2377,11 @@ struct Ext {
 impl Ext {
     /// Connects and attaches: the connection takes the next key.
     async fn attach(home: &Home) -> Ext {
-        let stream = tokio::net::UnixStream::connect(home.socket_path())
+        expect_this_process();
+        let stream = crate::transport::connect(&home.socket_path())
             .await
             .expect("connect");
-        let (read, writer) = stream.into_split();
+        let (read, writer) = crate::transport::split(stream);
         let mut ext = Ext {
             reader: tokio::io::BufReader::new(read),
             writer,

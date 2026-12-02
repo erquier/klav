@@ -5,6 +5,7 @@
 
 mod common;
 
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -28,6 +29,10 @@ struct Klavd {
 }
 
 fn spawn(home: &Home) -> Child {
+    // The client expects the `klavd` cargo built, not one beside this test
+    // (R13).
+    #[cfg(windows)]
+    klav_daemon::client::set_expected_server(std::path::PathBuf::from(env!("CARGO_BIN_EXE_klavd")));
     Command::new(env!("CARGO_BIN_EXE_klavd"))
         .env("KLAV_HOME", home.dir())
         .args(["--idle-lock", "5m", "--no-touch-id"])
@@ -143,11 +148,16 @@ async fn the_deletion_survives_a_restart_and_cancelling_asks_for_presence() {
     klavd.unlock().await;
     assert_eq!(klavd.status().await.account_deletion.as_ref(), Some(&asked));
     let file = home.file(ACCOUNT_DELETION_FILE);
-    let mode = std::fs::metadata(&file)
-        .expect("saved")
-        .permissions()
-        .mode();
-    assert_eq!(mode & 0o777, 0o600);
+    // Unix-only (R14): the mode. On Windows the file is created owner-only
+    // by `klav-client`'s `create_private_*`, tested in `klav-client`'s `home`.
+    #[cfg(unix)]
+    {
+        let mode = std::fs::metadata(&file)
+            .expect("saved")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
     let saved: Value = serde_json::from_slice(&std::fs::read(&file).expect("read")).expect("json");
     let mut keys: Vec<&str> = saved
         .as_object()

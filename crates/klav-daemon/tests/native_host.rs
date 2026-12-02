@@ -64,6 +64,12 @@ fn wait_exit(child: &mut Child) -> std::process::ExitStatus {
     child.wait().expect("io")
 }
 
+// Unix-only (R14): the host starts `klavd` on demand, and `spawn_daemon`
+// refuses to on Windows ("klavd is not available on Windows yet"): starting
+// it detached is a decision of the milestone that brings the browsers and
+// the native host to Windows (ADR 0054, "Not verified"). The other two tests
+// of this file run on Windows.
+#[cfg(unix)]
 #[test]
 fn the_host_bridges_the_extension_to_klavd() {
     let dir = tempfile::tempdir().unwrap();

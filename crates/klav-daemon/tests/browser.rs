@@ -5,6 +5,11 @@
 //! Klav's frame (ADR 0041 §3.1): the fake answers it with the master
 //! password.
 
+// Unix-only (R14): the fake extension is a raw `UnixStream` on the socket.
+// The same exchange runs on Windows in `server::gate_tests` (layer 4, `Ext`),
+// which connects through `transport` and so uses the pipe.
+#![cfg(unix)]
+
 mod common;
 
 use std::collections::VecDeque;
