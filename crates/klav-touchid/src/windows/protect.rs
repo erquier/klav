@@ -791,7 +791,32 @@ mod tests {
     use windows_sys::Win32::Foundation::{
         ERROR_ACCESS_DENIED, STILL_ACTIVE, WAIT_OBJECT_0, WAIT_TIMEOUT,
     };
+    use windows_sys::Win32::Security::Authorization::ConvertStringSidToSidW;
     use windows_sys::Win32::Security::{TOKEN_ELEVATION, TokenElevation};
+
+    /// The canonical `S-1-...` form of a SID as SDDL prints it. SDDL writes some SIDs as
+    /// aliases: the built-in Administrator account, which `windows-latest` runs as, comes
+    /// out as `LA`.
+    fn canonical_sid(sddl_sid: &str) -> io::Result<String> {
+        let wide: Vec<u16> = sddl_sid.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut sid: PSID = null_mut();
+        // SAFETY: `wide` is a NUL-terminated UTF-16 string that outlives the call; `sid` is a
+        // valid out pointer.
+        if unsafe { ConvertStringSidToSidW(wide.as_ptr(), &mut sid) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let guard = LocalMem(sid.cast());
+        sid_to_string(guard.0.cast())
+    }
+
+    /// The SIDs of the ACEs in an SDDL DACL, in canonical form.
+    fn ace_sids(sddl: &str) -> Vec<String> {
+        sddl.split('(')
+            .skip(1)
+            .filter_map(|ace| ace.trim_end_matches(')').rsplit(';').next())
+            .map(|sid| canonical_sid(sid).unwrap_or_else(|e| panic!("bad SID {sid}: {e}")))
+            .collect()
+    }
     use windows_sys::Win32::Storage::FileSystem::{WRITE_DAC, WRITE_OWNER};
     use windows_sys::Win32::System::Threading::{
         GetCurrentProcessId, GetCurrentThreadId, GetExitCodeProcess, PROCESS_ALL_ACCESS,
@@ -1269,7 +1294,7 @@ mod tests {
         let sddl = child.info("sddl");
         assert!(sddl.starts_with("D:P("), "unexpected SDDL {sddl}");
         assert!(
-            sddl.contains(&format!(";;;{})", child.info("user"))),
+            ace_sids(sddl).iter().any(|sid| sid == child.info("user")),
             "user ACE missing in {sddl}"
         );
         assert!(
