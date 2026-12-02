@@ -86,6 +86,7 @@ Two rows differ from the first version of the spec because of what the measureme
 ## What this does not cover
 
 - An administrator or SYSTEM can get past P2 and P6.
+- An elevated process with `SeDebugPrivilege` can read `klavd`'s memory and threads whatever their access lists say. This is expected: administrators and SYSTEM are outside the model. The P6 tests drop the privilege from their own token first, because the CI runner is such an administrator.
 - A program of the same user that can replace `klavd.exe` still passes the client's check (spec 4.1). This is the same limit as on Linux and macOS: a malicious program running as the user is the boundary.
 - Memory can reach the paging file or the hibernation file. BitLocker is advised.
 - Error reporting: WER is turned off on the test machine, so it was not verified that the exclusion prevents a dump. A manual test on a machine with WER on is pending.

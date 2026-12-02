@@ -29,8 +29,8 @@ use std::io;
 use std::ptr::{null, null_mut};
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_PARAMETER, ERROR_NO_MORE_FILES, HANDLE,
-    INVALID_HANDLE_VALUE, LocalFree,
+    CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_PARAMETER, ERROR_NO_MORE_FILES,
+    ERROR_NOT_ALL_ASSIGNED, HANDLE, INVALID_HANDLE_VALUE, LUID, LocalFree,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertSecurityDescriptorToStringSecurityDescriptorW, ConvertSidToStringSidW,
@@ -38,11 +38,13 @@ use windows_sys::Win32::Security::Authorization::{
     SE_KERNEL_OBJECT, SetSecurityInfo,
 };
 use windows_sys::Win32::Security::{
-    ACL, DACL_SECURITY_INFORMATION, GetAce, GetSecurityDescriptorControl,
+    ACL, AdjustTokenPrivileges, DACL_SECURITY_INFORMATION, GetAce, GetSecurityDescriptorControl,
     GetSecurityDescriptorDacl, GetSecurityDescriptorOwner, GetTokenInformation, IsValidSid,
-    OBJECT_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION,
-    PSECURITY_DESCRIPTOR, PSID, SE_DACL_PROTECTED, SetTokenInformation, TOKEN_ACCESS_MASK,
-    TOKEN_ADJUST_DEFAULT, TOKEN_DEFAULT_DACL, TOKEN_QUERY, TOKEN_USER, TokenDefaultDacl, TokenUser,
+    LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, OBJECT_SECURITY_INFORMATION,
+    OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
+    SE_DACL_PROTECTED, SE_PRIVILEGE_REMOVED, SetTokenInformation, TOKEN_ACCESS_MASK,
+    TOKEN_ADJUST_DEFAULT, TOKEN_ADJUST_PRIVILEGES, TOKEN_DEFAULT_DACL, TOKEN_PRIVILEGES,
+    TOKEN_QUERY, TOKEN_USER, TokenDefaultDacl, TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::{READ_CONTROL, SYNCHRONIZE, WRITE_DAC};
 use windows_sys::Win32::System::Diagnostics::Debug::{
@@ -164,6 +166,55 @@ pub fn probe_open(pid: u32, access: u32) -> io::Result<()> {
     // Closed on drop, exactly once.
     drop(OwnedHandle(handle));
     Ok(())
+}
+
+/// Removes `SeDebugPrivilege` from this process's token, once per process.
+/// For tests only: an elevated administrator (the CI runner) holds it, and
+/// it bypasses every DACL this module sets, so a test that probes a
+/// restricted process from such a token would measure the privilege, not
+/// the protection. Processes started afterwards inherit the reduced token.
+/// A token without the privilege is left as it is.
+#[doc(hidden)]
+pub fn drop_debug_privilege() -> io::Result<()> {
+    static DONE: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
+    DONE.get_or_init(|| remove_privilege("SeDebugPrivilege").map_err(|e| e.to_string()))
+        .clone()
+        .map_err(io::Error::other)
+}
+
+fn remove_privilege(name: &str) -> io::Result<()> {
+    let wide = to_wide(name)?;
+    let mut luid = LUID {
+        LowPart: 0,
+        HighPart: 0,
+    };
+    // SAFETY: `wide` is NUL-terminated and outlives the call; a null system
+    // name means the local system; `luid` is a valid out pointer.
+    if unsafe { LookupPrivilegeValueW(null(), wide.as_ptr(), &mut luid) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let token = open_own_token(TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY)?;
+    let request = TOKEN_PRIVILEGES {
+        PrivilegeCount: 1,
+        Privileges: [LUID_AND_ATTRIBUTES {
+            Luid: luid,
+            Attributes: SE_PRIVILEGE_REMOVED,
+        }],
+    };
+    // SAFETY: `token` has TOKEN_ADJUST_PRIVILEGES; `request` is a valid
+    // TOKEN_PRIVILEGES with one entry; no previous state is asked for.
+    let ok = unsafe { AdjustTokenPrivileges(token.0, 0, &request, 0, null_mut(), null_mut()) };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // AdjustTokenPrivileges succeeds even when it changed nothing:
+    // ERROR_NOT_ALL_ASSIGNED then means the token never held the privilege,
+    // which is the state wanted.
+    let last = io::Error::last_os_error();
+    match last.raw_os_error().and_then(|c| u32::try_from(c).ok()) {
+        Some(0) | Some(ERROR_NOT_ALL_ASSIGNED) => Ok(()),
+        _ => Err(last),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1059,6 +1110,10 @@ mod tests {
 
     impl TestChild {
         fn spawn(mode: &str) -> TestChild {
+            // The parent probes as a plain user would: without SeDebugPrivilege, which an
+            // elevated runner holds and which bypasses every DACL. The child inherits the
+            // reduced token.
+            drop_debug_privilege().expect("drop SeDebugPrivilege");
             // SAFETY: plain call.
             let parent = unsafe { GetCurrentProcessId() };
             let exe = std::env::current_exe().expect("current_exe");

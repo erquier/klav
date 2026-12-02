@@ -301,6 +301,9 @@ async fn klavd_restricts_its_own_process() {
     let mut client = connect(&mut daemon, &home).await;
     assert_eq!(status(&mut client).await.pid, daemon.id());
 
+    // Probe as a plain user: an elevated runner holds SeDebugPrivilege, which
+    // bypasses any DACL (administrators are outside the model, ADR 0054).
+    klav_touchid::windows::protect::drop_debug_privilege().expect("drop SeDebugPrivilege");
     // This test runs as the same user as `klavd`, and still cannot read its
     // memory; it can still see it.
     let read = klav_touchid::windows::protect::probe_open(daemon.id(), PROCESS_VM_READ);
