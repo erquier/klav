@@ -56,6 +56,29 @@ pub fn touch_id_enrolled(home: &Home) -> bool {
     home.file(TOUCH_ID_FILE).exists()
 }
 
+#[cfg(windows)]
+static EXPECTED_SERVER: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Tests, and installers that put `klavd.exe` somewhere else, say where the
+/// server must be (R13). The first call wins. Only this process can call it.
+#[cfg(windows)]
+pub fn set_expected_server(path: PathBuf) {
+    let _ = EXPECTED_SERVER.set(path);
+}
+
+/// `klavd.exe` next to this program, unless [`set_expected_server`] said
+/// otherwise.
+#[cfg(windows)]
+pub(crate) fn expected_server() -> std::io::Result<PathBuf> {
+    if let Some(path) = EXPECTED_SERVER.get() {
+        return Ok(path.clone());
+    }
+    let exe = std::env::current_exe()?;
+    exe.parent()
+        .map(|dir| dir.join("klavd.exe"))
+        .ok_or_else(|| std::io::Error::other("this program has no folder"))
+}
+
 /// A connection to `klavd`.
 pub struct DaemonClient {
     reader: BufReader<ReadHalf>,

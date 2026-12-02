@@ -37,6 +37,11 @@ zeroize = "1.9"
 # `PR_SET_DUMPABLE` on Linux, no crate (ADR 0041 §9, layer 1).
 nix = { version = "0.31", default-features = false, features = ["process", "socket", "time", "user"], optional = true }
 
+# The client side (`transport.rs`, `client.rs`) needs the pipe on Windows even
+# without the `server` feature, so this is not optional there.
+[target.'cfg(windows)'.dependencies]
+klav-touchid = { workspace = true }
+
 [dev-dependencies]
 klav-import = { workspace = true, features = ["qr-image", "samples"] }
 tempfile = "3"

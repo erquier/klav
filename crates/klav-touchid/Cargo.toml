@@ -20,9 +20,16 @@ windows-sys = { version = "0.61.2", features = [
   "Win32_Security",
   "Win32_Security_Authorization",
   "Win32_Storage_FileSystem",
+  "Win32_System_IO",
+  "Win32_System_Pipes",
   "Win32_System_SystemServices",
   "Win32_System_Threading",
 ] }
+# Named pipes (ADR 0054); already in `Cargo.lock` through klav-daemon.
+tokio = { version = "1", features = ["net", "time"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
 
 # The FFI to the Swift shim needs `unsafe` (ADR 0013), always with a
 # `// SAFETY:` comment, so this crate restates the workspace lints with

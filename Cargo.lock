@@ -2172,6 +2172,7 @@ dependencies = [
 name = "klav-touchid"
 version = "0.13.0"
 dependencies = [
+ "tokio",
  "windows-sys 0.61.2",
  "zeroize",
 ]

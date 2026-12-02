@@ -136,8 +136,32 @@ impl Home {
     }
 
     /// Unix socket of `klavd`.
+    #[cfg(unix)]
     pub fn socket_path(&self) -> PathBuf {
         self.dir.join("klavd.sock")
+    }
+
+    /// Windows: the named pipe of `klavd`, `\\.\pipe\klav-<sid>-<hash>`
+    /// (ADR 0054). Unix: the socket's path (`socket_path`).
+    #[cfg(windows)]
+    pub fn pipe_name(&self) -> ClientResult<String> {
+        let sid = klav_touchid::windows::peer::current_user_sid_string()?;
+        Ok(klav_touchid::windows::pipe::pipe_name(
+            &sid,
+            &canonical_dir(&self.dir),
+        ))
+    }
+
+    /// The pipe's name as a path, so the transport takes the same argument on
+    /// every system.
+    #[cfg(windows)]
+    pub fn socket_path(&self) -> PathBuf {
+        // An unreadable SID names a pipe nobody serves: `connect` then fails
+        // and `klavd`, which calls `pipe_name`, refuses to start.
+        PathBuf::from(
+            self.pipe_name()
+                .unwrap_or_else(|_| String::from(r"\\.\pipe\klav-no-user-sid")),
+        )
     }
 
     /// Any other file in the directory (e.g. the Touch ID enrolment).
@@ -157,6 +181,16 @@ impl Home {
         file.lock()?;
         Ok(file)
     }
+}
+
+/// One spelling of the folder for the pipe's name: absolute, backslash
+/// separators, and the real case on disk when the folder exists. Falls back
+/// to the plain absolute path when it does not exist yet.
+#[cfg(windows)]
+fn canonical_dir(dir: &Path) -> PathBuf {
+    let absolute = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let path = PathBuf::from(absolute.to_string_lossy().replace('/', "\\"));
+    fs::canonicalize(&path).unwrap_or(path)
 }
 
 #[cfg(unix)]
@@ -474,6 +508,53 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(names, vec![std::ffi::OsString::from("secret-key")]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_pipe_name_follows_the_folder_and_not_how_it_is_spelled() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = Home::at(dir.path().join("Año Ñandú").join("klav"));
+        let b = Home::at(dir.path().join("otro klav"));
+        a.ensure().unwrap();
+        b.ensure().unwrap();
+        let name_a = a.pipe_name().unwrap();
+        // Two folders, two pipes; the same folder twice, the same pipe.
+        assert_ne!(name_a, b.pipe_name().unwrap());
+        assert_eq!(name_a, Home::at(a.dir().to_path_buf()).pipe_name().unwrap());
+        assert!(name_a.starts_with(r"\\.\pipe\klav-S-1-5-"), "{name_a}");
+        // `socket_path` is the same name, as a path.
+        assert_eq!(a.socket_path(), PathBuf::from(&name_a));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_pipe_name_ignores_slashes_a_trailing_one_and_the_case() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path().join("Klav ñandú"));
+        home.ensure().unwrap();
+        let plain = home.dir().to_string_lossy().into_owned();
+        let name = home.pipe_name().unwrap();
+        for spelling in [
+            plain.replace('\\', "/"),
+            format!("{plain}\\"),
+            plain.to_uppercase(),
+            plain.to_lowercase(),
+        ] {
+            assert_eq!(
+                Home::at(PathBuf::from(&spelling)).pipe_name().unwrap(),
+                name,
+                "{spelling}"
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_pipe_name_of_a_missing_folder_is_stable() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path().join("aún no existe"));
+        assert_eq!(home.pipe_name().unwrap(), home.pipe_name().unwrap());
     }
 
     #[cfg(windows)]

@@ -2,4 +2,6 @@
 //! Each submodule wraps a small set of Win32 calls behind a safe API.
 
 pub mod files;
+pub mod peer;
+pub mod pipe;
 pub mod security;
