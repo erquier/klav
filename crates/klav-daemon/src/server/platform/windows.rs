@@ -114,9 +114,22 @@ pub(in crate::server) fn sleep_clock() -> Option<Duration> {
     clock::sleep_clock()
 }
 
-/// Windows protections of the process itself (P6). Not built yet: the
-/// protections arrive with their own change, and `klav` refuses to run on
-/// Windows without the preview opt-in until then.
+/// Keeps other processes of the same user out of `klavd`'s memory and
+/// threads, and `klavd` out of error reports (P6, ADR 0054). They may still
+/// see it, wait for it and end it. Fails closed: `klavd` does not start if a
+/// protection cannot be applied and read back.
+///
+/// Side effect (R4): after this, objects created without an explicit
+/// security descriptor are closed to the user too. `Stdio::piped()` and
+/// anonymous pipes fail with error 5, so `klavd` never spawns piped
+/// subprocesses; its files and pipe carry their own descriptors.
 pub fn forbid_same_user_debuggers() -> Result<(), String> {
+    use klav_touchid::windows::protect;
+    // First thing in `main`, before the runtime and before any thread
+    // exists that the sweep could miss (ADR 0054, R3 and R4).
+    protect::restrict_process_access()
+        .map_err(|e| format!("cannot protect klavd's memory: {e}"))?;
+    protect::exclude_from_error_reports("klavd.exe")
+        .map_err(|e| format!("cannot keep klavd out of error reports: {e}"))?;
     Ok(())
 }

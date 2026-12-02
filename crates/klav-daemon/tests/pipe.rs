@@ -281,3 +281,53 @@ async fn klavd_stops_when_the_home_is_removed() {
         daemon.log()
     );
 }
+
+/// `PROCESS_VM_READ`: what reading (or dumping) a process's memory needs.
+const PROCESS_VM_READ: u32 = 0x0010;
+/// `PROCESS_QUERY_LIMITED_INFORMATION`: what Task Manager needs to list it.
+const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+/// `ERROR_ACCESS_DENIED`.
+const ACCESS_DENIED: i32 = 5;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn klavd_restricts_its_own_process() {
+    expect_klavd();
+    let dir = temp_dir();
+    let home_dir = dir.path().join("hogar ñ");
+    let home = Home::at(home_dir.clone());
+    home.ensure().expect("home");
+    let mut daemon = Daemon::start(&home_dir);
+    // It answers, so `main` went past the protection (P6).
+    let mut client = connect(&mut daemon, &home).await;
+    assert_eq!(status(&mut client).await.pid, daemon.id());
+
+    // This test runs as the same user as `klavd`, and still cannot read its
+    // memory; it can still see it.
+    let read = klav_touchid::windows::protect::probe_open(daemon.id(), PROCESS_VM_READ);
+    assert_eq!(
+        read.expect_err("the same user opened klavd to read its memory")
+            .raw_os_error(),
+        Some(ACCESS_DENIED)
+    );
+    klav_touchid::windows::protect::probe_open(daemon.id(), PROCESS_QUERY_LIMITED_INFORMATION)
+        .expect("klavd stays visible to its user");
+}
+
+/// `--help` and `--version` run after the protection in `main` and still
+/// print: nothing in them spawns a process or needs a default-security object.
+#[test]
+fn klavd_help_and_version_work_with_the_restriction() {
+    for flag in ["--help", "--version"] {
+        let out = Command::new(klavd_path())
+            .arg(flag)
+            .stdin(Stdio::null())
+            .output()
+            .expect("run klavd");
+        assert!(
+            out.status.success(),
+            "klavd {flag} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(!out.stdout.is_empty(), "klavd {flag} printed nothing");
+    }
+}

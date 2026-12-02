@@ -89,6 +89,7 @@ Two rows differ from the first version of the spec because of what the measureme
 - A program of the same user that can replace `klavd.exe` still passes the client's check (spec 4.1). This is the same limit as on Linux and macOS: a malicious program running as the user is the boundary.
 - Memory can reach the paging file or the hibernation file. BitLocker is advised.
 - Error reporting: WER is turned off on the test machine, so it was not verified that the exclusion prevents a dump. A manual test on a machine with WER on is pending.
+- Side effect of P6 (R4): once `klavd` is protected, objects it creates without an explicit security descriptor are closed to its user too. Anonymous pipes (`Stdio::piped()`) fail with error 5, and processes it starts cannot be opened by the user. `klavd` starts no piped subprocess; a change that needs one creates the pipes with explicit security attributes.
 - Suspension on modern standby is not verified until the manual test M1 (R9). If M1 shows a difference of zero, milestone 2 is not closed: a suspend notification (`PowerRegisterSuspendResumeNotification`) is added first.
 - Fast-fail exits (`abort`, out of memory) and a forced kill do not run cleanup; injected files stay and Klav warns.
 - The Windows clipboard history (Win+V) keeps what the extension copies (P12). Milestone 2 does not touch it.
@@ -115,6 +116,7 @@ Everything else is new code behind `#[cfg(windows)]`, or Windows branches of `cf
 
 - Elevated runs (R1).
 - WER with reporting on (R5), and the suspension clock on modern standby (R9).
+- P6 from outside the tests: `taskkill /F` is tested, but Task Manager "End task", `Stop-Process` and `Get-Process` are the manual tests M4 and M5; the WER dump is M9 (on a machine with WER on); an administrator or SYSTEM was not tried (CI may run elevated, which no measurement covered).
 - Whether a real terminal ever returns a null `GetConsoleWindow()` (R11); if one does, the prompt gets a read timeout instead.
 - A Windows version that requires reading before identifying the client (R6). On such a version every client would be refused, which fails closed; the fix is to move the admission after the first line.
 - Edge, Brave and Firefox, and everything outside the terminal and the daemon: later milestones.
