@@ -773,9 +773,15 @@ fn verify_one_thread(tid: u32, expected: &[(u32, String)]) -> io::Result<()> {
     verify_aces_of(h.0, expected)
 }
 
+/// Check a thread's DACL by its ACEs only. SE_DACL_PROTECTED is not required here: it only blocks
+/// inheritance from a parent container, which a thread object never has, and a thread created
+/// after `set_token_default_dacl` gets exactly the expected ACEs from the token default DACL
+/// without that bit. Requiring it made `klavd` refuse to start when the OS created a thread (a
+/// loader or thread-pool worker) between setting the token default and the sweep. The process
+/// DACL keeps the stricter check in `verify_live_dacl`.
 fn verify_aces_of(handle: HANDLE, expected: &[(u32, String)]) -> io::Result<()> {
     let live = read_security(handle, DACL_SECURITY_INFORMATION)?;
-    verify_summary(&summarize_sd(live.sd.0)?, expected)
+    verify_aces(&summarize_sd(live.sd.0)?.aces, expected)
 }
 
 // ---------------------------------------------------------------------------
